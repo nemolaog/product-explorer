@@ -1,7 +1,6 @@
-import {useState} from 'react';
 import {ProductCardProps} from './ProductCard.types';
 import {Link} from "react-router-dom";
-import {useCartStore} from '../../store/cartStore';
+import AddToCartButton from "../AddToCartButton/AddToCartButton.tsx";
 
 
 /**
@@ -9,21 +8,6 @@ import {useCartStore} from '../../store/cartStore';
  * Responsible for displaying individual product information
  */
 function ProductCard({product}: ProductCardProps) {
-  const [isAdded, setIsAdded] = useState(false);
-  const addItem = useCartStore((state) => state.addItem);
-
-  /**
-   * Adds the current product to the global cart store.
-   * aaa
-   */
-  function handleAddToCart() {
-    addItem(product);
-    setIsAdded(true);
-
-    window.setTimeout(() => {
-      setIsAdded(false);
-    }, 1000);
-  }
 
   return (
     <div className="bg-white rounded-xl shadow-sm overflow-hidden hover:shadow-md transition-all">
@@ -58,17 +42,10 @@ function ProductCard({product}: ProductCardProps) {
       </Link>
       <div className="p-4">
         {/* Add to cart button */}
-        <button
-          type="button"
-          onClick={handleAddToCart}
-          className={`w-full py-2.5 rounded-lg font-semibold shadow-sm transition-all duration-200 transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
-            isAdded
-              ? 'bg-green-600 text-white shadow-green-200 hover:bg-green-700 focus-visible:ring-green-500'
-              : 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-md focus-visible:ring-blue-500'
-          }`}
-        >
-          {isAdded ? 'Added!' : 'Add to Cart'}
-        </button>
+        <AddToCartButton
+          product={product}
+          className="w-full py-2.5"
+        />
       </div>
     </div>
   );

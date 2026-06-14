@@ -1,7 +1,6 @@
-import {useState} from 'react';
 import {Link, useParams} from "react-router-dom";
 import {mockProducts} from "../../data/products"
-import {useCartStore} from '../../store/cartStore';
+import AddToCartButton from "../../components/AddToCartButton/AddToCartButton.tsx";
 
 /**
  * ProductDetailPage component
@@ -11,9 +10,6 @@ import {useCartStore} from '../../store/cartStore';
 function ProductDetailPage() {
   // Get dynamic route parameter from URL
   const {id} = useParams();
-
-  const addItem = useCartStore((state) => state.addItem);
-  const [isAdded, setIsAdded] = useState(false);
 
   // Convert route param from string to number
   const productID = Number(id);
@@ -38,23 +34,6 @@ function ProductDetailPage() {
         </Link>
       </div>
     )
-  }
-
-  /**
-   * Adds the selected product to the global cart store
-   * and shows a short visual feedback to the user.
-   */
-  function handleAddToCart() {
-    // one more check to prevent product is defined
-    if (!product) {
-      return
-    }
-    addItem(product);
-    setIsAdded(true);
-
-    window.setTimeout(() => {
-      setIsAdded(false);
-    }, 1000);
   }
 
   return (
@@ -107,17 +86,10 @@ function ProductDetailPage() {
           </p>
 
           {/* Add to cart button */}
-          <button
-            type="button"
-            onClick={handleAddToCart}
-            className={`mt-auto w-full py-3 rounded-lg font-semibold shadow-md transition-all duration-200 transform active:scale-95 active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
-              isAdded
-                ? 'bg-green-600 text-white shadow-green-200 hover:bg-green-700 focus-visible:ring-green-500'
-                : 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-lg focus-visible:ring-blue-500'
-            }`}
-          >
-            {isAdded ? 'Added!' : 'Add to Cart'}
-          </button>
+          <AddToCartButton
+            product={product}
+            className="mt-auto w-full py-3"
+          />
         </div>
       </div>
     </div>
