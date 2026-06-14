@@ -1,6 +1,7 @@
 import {ProductCardProps} from './ProductCard.types';
 import {Link} from "react-router-dom";
 import AddToCartButton from "../AddToCartButton/AddToCartButton.tsx";
+import FavoriteButton from "../FavoriteButton/FavoriteButton.tsx";
 
 
 /**
@@ -10,8 +11,8 @@ import AddToCartButton from "../AddToCartButton/AddToCartButton.tsx";
 function ProductCard({product}: ProductCardProps) {
 
   return (
-    <div className="bg-white rounded-xl shadow-sm overflow-hidden hover:shadow-md transition-all">
-      {/* Clickable product information area */}
+    <div className="relative bg-white rounded-xl shadow-sm overflow-hidden transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
+      <FavoriteButton product={product} />
       <Link
         to={`/products/${product.id}`} className="block"
       >
