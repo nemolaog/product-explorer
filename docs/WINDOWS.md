@@ -1,6 +1,20 @@
 # Windows · Docker 与 Android 联调
 
-在仓库根目录打开 PowerShell。以下路径只针对这台机器。工具位于 G:\Development\ExplorerTools，WSL 发行版名为 ExplorerDocker，Docker 数据、镜像和 MongoDB 命名卷位于该目录的 WSL 虚拟磁盘。原系统 Java 与全局 PATH 未被替换。
+本页仅适用于已经配置好的开发机。新检出项目可先用 [Node.js](DEVELOPMENT.md) 或 [通用 Docker Compose](DEPLOYMENT.md)。仓库不包含 WSL 发行版、工具安装包、密钥或模拟设备。
+
+在仓库根目录打开 PowerShell。工具位于 G:\Development\ExplorerTools，WSL 发行版名为 ExplorerDocker，Docker 数据、镜像和 MongoDB 命名卷位于该目录的 WSL 虚拟磁盘。原系统 Java 与全局 PATH 未被替换。
+
+## 环境预检
+
+```powershell
+wsl.exe --list --verbose
+wsl.exe -d ExplorerDocker -u root -- docker compose version
+. .\scripts\android-env.ps1
+java -version
+gradle.bat --version
+```
+
+只运行 Web 时可跳过 Android 环境和 Java 检查。`android-env.ps1` 依赖特定的 JDK 和 Gradle 目录名，更换安装版本后先检查脚本路径。
 
 ## 1. 启动隔离演示栈
 
@@ -57,12 +71,12 @@ ADB reverse 将模拟器的 127.0.0.1:8080 映射到 Windows 回环地址。设�
 
 ## 4. 双向回归
 
-确保 Edge、Node、npm 依赖、专用模拟器及 Compose 栈均可用。脚本会重启模拟器中的 dev.explorer 应用并生成随机测试账号，不使用真实账号。测试依赖默认种子商品、英文控件和模拟器默认键盘。
+首次检出先在仓库根目录执行 `npm.cmd ci`。确保 Edge、Node、npm 依赖、专用模拟器及 Compose 栈均可用。脚本固定访问 `emulator-5580`、`dev.explorer` 和 `127.0.0.1:8080`，请勿指向个人设备。脚本会重启模拟器中的 dev.explorer 应用并生成随机测试账号，不使用真实账号。测试依赖默认种子商品、英文控件和模拟器默认键盘。
 
 ```powershell
 node scripts/cross-platform.mjs
 ```
 
-流程覆盖 Web 注册与写入、Android 登录和恢复、Android 更新数量及取消收藏、Web 重新登录核对、Web 删除和 Android Refresh。需要截图时仅在测试终端设置 CAPTURE_DEMO=1，截图写入 docs/images。当前跨端同步通过登录、手动刷新和写入前读取完成，没有后台实时推送。
+流程覆盖 Web 注册与写入、Android 搜索、属性、关联推荐、登录和恢复、Android 更新数量及取消收藏、Web 重新登录核对、Web 删除和 Android Refresh。需要截图时仅在测试终端设置 CAPTURE_DEMO=1，截图写入 docs/images。当前跨端同步通过登录、手动刷新和写入前读取完成，没有后台实时推送。
 
 结束后可用 adb.exe -s emulator-5580 emu kill 关闭专用模拟器。使用 .\scripts\stack.ps1 down 停止容器并保留卷。不要使用删除卷参数。

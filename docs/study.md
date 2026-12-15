@@ -1,5 +1,7 @@
 # Product Explorer 学习笔记
 
+> 历史笔记，记录接入 API 前的路由修复。当前 [详情页](../src/pages/ProductDetail/ProductDetailPage.tsx) 使用 TanStack Query 请求商品，由 [NestJS](../server/catalog.ts) 返回 404，再显示 Product Not Found。现在正常和异常状态共用返回链接，列表已按页展示。复测见 [浏览器测试](../e2e/shop.spec.ts)。
+
 ## 01 · 2026-12-14 · 商品找不到时，为什么还能进入详情页？
 
 **目标**　学会分别判断 URL 能否匹配页面、页面能否找到数据，以及返回链接能否到达目标。

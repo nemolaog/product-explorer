@@ -1,41 +1,75 @@
 # Product Explorer
 
-A full-stack commerce portfolio focused on structured product knowledge. A NestJS API serves a React storefront and an Android app and an iOS prototype. Explore 20 seeded products, link complementary items, and follow a simulated order from cart to cancellation.
+Product Explorer is a commerce demo built around a question shoppers ask: **Why is this product recommended?** Each item has a category, a product type, structured attributes and links to other products. Edit those links in the admin dashboard and see how they affect the storefront.
 
-![Storefront](docs/images/storefront.png)
+The React storefront and Android app share a NestJS API. Orders are simulated. The project runs locally and has no public checkout or payment integration.
 
-[Mobile product detail](docs/images/detail.png) · [Android emulator](docs/images/android-basket.png) · [Windows integration setup](docs/WINDOWS.md)
+![Desktop storefront with category shortcuts and featured products](docs/images/storefront.png)
 
-## Run locally
+[Mobile web detail](docs/images/detail.png) · [Android cart](docs/images/android-basket.png) · [CI runs](https://github.com/nemolaog/product-explorer/actions/workflows/ci.yml)
 
-Use Node.js 24 with npm (also exercised on Windows with Node 25.2.1).
+## Run the project
+
+Choose one mode. Run commands from the repository root. Each mode has its own accounts and orders.
+
+### Quick start with Node.js
+
+Use Node.js 24 and npm. A fresh checkout needs no environment file or database.
 
 ```sh
+git clone https://github.com/nemolaog/product-explorer.git
+cd product-explorer
 npm ci
 npm run dev
 ```
 
-Open [the storefront](http://localhost:5173), [Swagger UI](http://127.0.0.1:3000/api/docs) or [health](http://127.0.0.1:3000/api/health). Wait for both servers to start. Without configuration, data lives in the API process. Restarting the API resets accounts and orders. Use synthetic credentials only. There is no payment provider.
+Wait for both processes. Open the URL printed by Vite (usually [localhost:5173](http://localhost:5173)). Check [API health](http://127.0.0.1:3000/api/health) or explore [Swagger UI](http://127.0.0.1:3000/api/docs). The default API stores data in memory. Restarting it resets all server data.
 
-## Five-minute demo
+### Persistent demo with Docker Compose
 
-1. Search for **wireless**, select Electronics and sort by price. Share the filtered URL. Inspect a product's structured attributes and related products.
-2. Save a favorite, add to the cart and reload as a guest. Register a test account. Verify the merged basket and leave a review.
-3. Place a demo order, inspect its line items and cancel it. Sign out, then sign in again to check account isolation.
-4. With an admin account configured before startup, edit a product attribute and related IDs. Return to its detail page to see the recommendation order change.
-5. POST the following JSON to `/api/graphql` to inspect the catalog via the second API surface.
+With Docker Compose v2 and OpenSSL, run these commands in Bash. They generate a signing secret for the current shell.
 
-```json
-{"query":"{ product(id: 1) { title kind attributes { name value } related } }"}
+```bash
+export JWT_SECRET="$(openssl rand -hex 48)"
+docker compose up --build --wait
+curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-## Engineering
+Open [the storefront](http://127.0.0.1:8080). Expect `storage: mongo` and `cache: redis` once Redis connects. Run `docker compose down` in the same shell to stop the stack and keep the MongoDB volume. See [PowerShell setup](docs/DEPLOYMENT.md) for Windows.
 
-- React, TypeScript, Tailwind CSS and React Router. TanStack Query handles server state, Zustand holds shopping interactions, Zod checks API data.
-- NestJS REST and read-only catalog GraphQL. JWT identity, server-side role checks, validated inputs, JSON logs and rate limiting.
-- Optional MongoDB and Redis through [Docker Compose](docs/DEPLOYMENT.md). Local Compose tests verify MongoDB restart persistence, Redis outages, automatic reconnection and cache invalidation. GitHub Actions definitions include verification and build artifacts. No public deployment.
-- [Kotlin / Compose](mobile/android) and [SwiftUI](mobile/ios) share the REST contracts. Android debug builds and Web ↔ Android basket synchronization were exercised on an API 35 emulator. The iOS prototype remains uncompiled.
+## Walk through the demo
 
-Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run e2e` and `npm audit`. Windows E2E uses Edge. On Linux install Chromium with `npx playwright install --with-deps chromium`.
+1. Open **Products**, search for `wireless`, select **Electronics** and sort by ascending price. The seeded catalog returns three products. The mouse matches through its description.
+2. Open **Wireless Noise Cancelling Headphones**. Its first recommendation is the speaker, an explicit link. Other electronics fill the remaining slots.
+3. Save the headphones and add them to the cart. Refresh as a guest, then register under **Sign in → Create an account** with a test email and a unique demo password of at least 10 characters. Guest items merge into the account.
+4. Set the quantity to two and place a demo order. Check the **$179.98** total in **Account**, then cancel the order. Refreshing the web page requires signing in again.
+5. Optional admin demo: set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before starting the API using a separate, unused email. Sign in as that account and change product 1’s related IDs from `3` to `2`. The watch should now appear first. Restore `3` before running the seeded tests.
 
-[Setup](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Verification status](docs/PROGRESS.md) · [Learning notes](docs/LEARNING.md)
+## Code guide
+
+| Area | Implementation | What to inspect |
+| --- | --- | --- |
+| Web | [React routes](src/routes.tsx), [API client](src/api.ts), [stores](src/store) | URL filters, TanStack Query caching, Zustand guest state and login merge |
+| Product knowledge | [Catalog](server/catalog.ts), [seed data](src/data/products.ts) | REST, read-only GraphQL, attribute editing and recommendation ranking |
+| Commerce | [Identity](server/auth.ts), [orders](server/commerce.ts), [schemas](src/types/index.ts) | JWT, role checks, Zod validation and server-calculated order totals |
+| Storage | [Storage adapter](server/storage.ts), [Compose](compose.yaml) | MongoDB indexes, Redis invalidation and outage recovery |
+| Mobile | [Android](mobile/android), [iOS](mobile/ios) | Android Debug tested on an API 35 emulator. SwiftUI prototype awaits Xcode verification |
+
+## Verify changes
+
+After `npm ci`, stop any Vite dev server for this checkout before running E2E. Playwright starts its own servers. Windows uses Microsoft Edge. On Linux, install Chromium with `npx playwright install --with-deps chromium`.
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run e2e
+npm audit
+```
+
+The [CI workflow](.github/workflows/ci.yml) also exercises service restarts in an isolated Compose project. The [cross-platform test](scripts/cross-platform.mjs) requires a running Android emulator. Account changes are picked up on login or explicit refresh. Concurrent writes can still overwrite each other.
+
+## Documentation · 中文
+
+[开发指南](docs/DEVELOPMENT.md) · [API 示例](docs/API.md) · [架构与数据流](docs/ARCHITECTURE.md) · [技术决策](docs/DECISIONS.md) · [部署与平台验证](docs/DEPLOYMENT.md) · [G 盘联调环境](docs/WINDOWS.md) · [验证记录](docs/PROGRESS.md) · [路线图](docs/ROADMAP.md) · [学习笔记](docs/LEARNING.md)

@@ -8,7 +8,7 @@ flowchart LR
   Local -->|Authenticated sync| API[NestJS REST]
   Query --> API
   Android[Android] --> API
-  iOS[iOS] --> API
+  iOS[iOS prototype] -.-> API
   Graph[GraphQL catalog] --> Catalog
   API --> Catalog
   API --> Identity[JWT and roles]
@@ -37,6 +37,8 @@ src/api.ts 统一 HTTP 请求、Zod 响应校验、QueryClient、会话及同步
 
 ## API 与数据
 
+[可运行的 REST 和 GraphQL 请求](API.md) 覆盖商品查询、注册、购物数据和订单。
+
 server/main.ts 挂载控制器、Helmet、限流、异常过滤器、JSON 日志和 Swagger。server/auth.ts 负责 scrypt 加盐哈希、JWT 签发与角色校验。服务端从当前账号读取角色，注册接口拒绝额外 role 字段。
 
 | REST 前缀 /api | 权限 | 职责 |
@@ -57,8 +59,16 @@ server/storage.ts 在读写边界进行 Zod 校验。建立订单 owner、评价
 
 ## Product Knowledge
 
-分类树采用固定 category 和可编辑 kind 两层结构。attributes 为名称和值，related 为有向商品 ID 邻接表。写入时校验引用并拒绝自关联。推荐先显示显式关联，再补同类，排除自身，最多四件。删除商品时清理入边。分类由管理员维护，没有自动分类模型。目录评分和社区评价分开展示。
+商品通过固定的 `category` 枚举和自由填写的 `kind` 字段分类。系统没有独立的分类树集合。attributes 为名称和值，related 为有向商品 ID 邻接表。写入时校验引用并拒绝自关联。推荐先显示显式关联，再补同类，排除自身，最多四件。删除商品时清理入边。管理员可以为商品选择分类和编辑类型。新增顶级分类需要修改共享 schema 和首页图标映射。目录评分和社区评价分开展示。
 
 移动端共享 REST 数据契约，独立维护 UI 与会话。Android 通过 ADB reverse 连接同一 Nginx 入口，登录和 Refresh 拉取 basket 与 basket/products，写入前对比服务器状态。该比较与写入不是原子操作，仍存在并发覆盖窗口。编译状态见 [进度](PROGRESS.md)。
 
-HomePage 复用 secondary 按钮样式，分类图标按分类名映射。
+## 数据一致性边界
+
+| 场景 | 当前行为 | 影响 |
+| --- | --- | --- |
+| 登录合并 | 收藏按 ID 去重，购物车同一 ID 取较大数量 | 降低重复登录导致重复加购的风险 |
+| 购物数据同步 | PUT /basket 替换整份购物车和收藏。客户端分别读取数据与商品详情 | 两台设备并发保存时可能覆盖彼此修改 |
+| 提交订单 | 根据 requestId 查询已存在的订单，再读取商品单价并写入快照 | 顺序重试可返回原订单。并发提交可能触发唯一键冲突 |
+| 商品变更 | 管理员写入后清理 Redis 目录和当前 Web 的商品查询缓存 | 其他设备已有的快照不会被主动推送更新 |
+| 商品删除 | 清理其他商品的关联边，订单保留历史快照 | 关系更新未使用多文档事务，购物数据可能仍引用失效商品 |

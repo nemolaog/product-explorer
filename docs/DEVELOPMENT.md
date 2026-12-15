@@ -1,30 +1,49 @@
 # 开发指南
 
-## Windows 已配置的全栈环境
+从仓库根目录执行以下命令。推荐 Node.js 24 和 npm，与 [CI](../.github/workflows/ci.yml) 对齐。Windows PowerShell 可使用 `npm.cmd`，其他平台使用 `npm`。
 
-本机 G 盘的 Docker、WSL、Android SDK 和模拟器操作见 [Windows 联调](WINDOWS.md)。本机验证栈使用 8080 端口，与下方内存模式相互独立。请勿混用账号。
+## 选择环境
 
-## 环境与启动
+| 用途 | 启动入口 | Web / API | 数据寿命 |
+| --- | --- | --- | --- |
+| 前端开发、快速试用 | 下方 npm 流程 | Vite 默认 5173，NestJS 默认 3000 | 默认内存，重启 API 重置 |
+| 本地全栈演示 | [通用 Docker Compose](DEPLOYMENT.md) | 127.0.0.1:8080，API 走同源 /api | MongoDB 命名卷保留 |
+| 已配置的 G 盘电脑 | [Windows 联调](WINDOWS.md) | 同样使用 8080 | 独立 explorercheck 卷 |
+| Web E2E | npm run e2e | 5181 和 3011 | 测试进程内存，独立于演示栈 |
 
-建议 Node 24、npm。Windows 本次使用 Node 25.2.1、npm 11.6.2。PowerShell 从仓库根目录执行。
+两套 Compose 流程都占用 8080，选择其中一种。用户、订单和商品取决于连接的后端。游客购物数据还受浏览器 origin 隔离，换端口或在 localhost 与 127.0.0.1 之间切换都可能看到不同内容。
+
+## 首次运行
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev
 ```
 
-dev 通过 concurrently 同时运行 Vite 和 NestJS。Web 端口 5173，API 默认 127.0.0.1:3000。Vite 将 /api 代理给后端。API 先编译到 .server，等待启动完成再打开页面。修改 server 或共享 schema 后重启 dev。也可分别运行 npm run api 与 npm run web。改后端 PORT 时给 Vite 进程设置相同的 API_PORT。
+`npm ci` 按 lockfile 重装依赖，后续正常启动只需第二行。等待 NestJS 启动后，打开 Vite 输出的实际地址。在另一个终端检查服务。
 
-无需数据库即可演示。内存模式每次启动重置数据。初始数据来自 src/data/products.ts 的 20 个商品。外部服务见 [部署指南](DEPLOYMENT.md)。
+```powershell
+Invoke-RestMethod http://127.0.0.1:3000/api/health
+```
 
-## 身份与配置
+无外部配置时预期为 `ok / memory / off`。继续尝试 [REST 和 GraphQL 示例](API.md)。按 Ctrl+C 退出。Web 支持热更新，后端只在启动时编译，修改 server 或共享 schema 后要重启 API。
 
-- 没有默认管理员。需要演示后台时，创建未跟踪的 .env，填写 ADMIN_EMAIL 和 ADMIN_PASSWORD，密码为 10–128 个字符。只使用测试邮箱和独立随机密码，不得复用真实账号凭据。首次启动时创建，已存在的账号不会自动提升权限或重设密码。
-- JWT_SECRET 未设置时开发进程随机生成密钥。生产必须设置至少 32 个字符。不要使用 VITE_ 前缀。JWT 有效一小时，仅保存在内存，刷新后需重新登录。
-- 用户通过 /account 注册和登录。游客收藏与购物车存在当前 origin 的 localStorage。登录合并时同一商品取较大数量。退出会清空当前 UI 并保留服务器数据。不同浏览器并发编辑采用最后一次写入。
-- OpenAPI JSON 位于 /api/docs-json，Swagger UI 位于 /api/docs。GraphQL 请求发送到 /api/graphql，返回数据需同时检查 errors。
+## 环境变量
 
-## 质量检查
+默认内存模式无需配置。需要时以 [环境模板](../.env.example) 为参考，在根目录创建已忽略的 `.env`。只用测试账号。不要把任何密钥放入前端的 `VITE_*` 变量。
+
+| 变量 | 读取位置和行为 |
+| --- | --- |
+| `JWT_SECRET` | 开发模式留空会生成临时密钥。显式提供时至少 32 字符，生产和 Compose 必填 |
+| `ADMIN_EMAIL`、`ADMIN_PASSWORD` | 同时设置后启动 API，使用未注册邮箱和 10–128 位独立密码。已有账号不会被提权或重设密码 |
+| `MONGO_URL` | 直接运行 API 时指定包含库名的连接地址。配置后连接失败会阻止启动 |
+| `REDIS_URL` | 可选缓存。Compose 已配置内部数据库与缓存地址，无需在宿主机另开端口 |
+| `HOST`、`PORT` | NestJS 默认监听 127.0.0.1:3000 |
+| `API_PORT` | Vite 配置从进程环境读取。更换 API 端口时在启动终端同时设置 `$env:PORT='3100'` 和 `$env:API_PORT='3100'` |
+
+用管理员邮箱在 `/account` 登录后进入 `/admin`。使用新邮箱注册只能得到 customer 角色。JWT 有效期一小时，网页刷新后需要重新登录。登录时同一商品的游客数量与账号数量取较大值，收藏合并去重。
+
+## 检查与构建
 
 ```powershell
 npm.cmd run typecheck
@@ -35,14 +54,18 @@ npm.cmd run e2e
 npm.cmd audit
 ```
 
-- typecheck 覆盖 Web、测试 TS/TSX、NestJS 和 Vite 配置。eslint.config.js 现已覆盖 TS/TSX。Vitest 使用独立内存存储、临时端口及随机测试密钥。API 测试直接调用编译后的 NestJS。
-- E2E 需要先构建 API。使用 Playwright 在 3011 和 5181 启动隔离服务，Windows 使用 Edge。失败上下文保存在 test-results。不要提交测试日志或凭据。
-- 生产构建输出 dist 和 .server。npm start 启动已编译 API，直接运行时需通过环境注入配置。npm run preview 仅用于前端预览，后端需单独启动。
+- **类型和静态检查**覆盖 Web、NestJS、TS/TSX 测试及 Vite 配置。ESLint 与 TypeScript 的职责不同，分别执行。
+- **Vitest** 先编译后端，测试纯函数、组件渲染和临时 HTTP 服务。测试不依赖演示数据库。
+- **Playwright** 直接运行已编译的 API。单独执行前先运行 `npm run build:api`。Windows 使用 Edge，Linux 使用 `npx playwright install --with-deps chromium` 安装浏览器。若出现 `vite:command-lock`，停止该检出目录中自己启动的 Vite 后再测。
+- **构建输出**为 `dist/` 和 `.server/`。分别在两个终端执行 `npm start` 和 `npm run preview` 可预览构建。前者直接运行编译文件，不自动加载 `.env`。需要加载时使用 `node --env-file-if-exists=.env .server/server/main.js`。
 
-## 回归重点
+## 故障定位
 
-确认 /products/999 和 /products/abc 可返回列表。搜索 wireless 并按升序应为 17、5、1。商品 1 两件和商品 2 一件应为 $309.97。检查无结果、断网重试、收藏移除最后一件、键盘导航、窄屏和减少动态效果。登录后验证评价、订单取消及账号隔离。管理员应能创建、编辑和删除商品，普通用户直接请求写接口应收到 403。
+| 现象 | 第一项检查 |
+| --- | --- |
+| 首页出现加载失败 | 先访问对应后端的 /api/health，再检查 Vite 代理端口 |
+| 后端修改没生效 | npm 模式重新编译并启动 API，Compose 模式重新构建对应镜像 |
+| 登录后没有 Admin | 核对邮箱是否已作为 customer 注册，以及当前连接的数据库 |
+| 测试与本地商品不一致 | 检查测试使用的独立种子和用户数据，避免在演示库上重放故障注入 |
 
-更多记录见 [进度](PROGRESS.md) 和 [学习笔记](LEARNING.md)。
-
-首页布局回归见 e2e/showcase.spec.ts，覆盖 320、375、768、1024px 无横向溢出以及 1360px 截图。
+[首页 E2E](../e2e/showcase.spec.ts) 检查 320、375、768、1024px 横向溢出。需要更新 README 截图时，在当前 PowerShell 设置 `$env:CAPTURE_DEMO='1'` 后执行 E2E，完成后清除该变量。检查截图内容再提交。
