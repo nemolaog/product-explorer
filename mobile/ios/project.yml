@@ -1,0 +1,32 @@
+name: Explorer
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Explorer:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.explorer.portfolio
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  ExplorerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Explorer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.explorer.portfolio.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Explorer:
+    build:
+      targets:
+        Explorer: all
+    test:
+      targets: [ExplorerTests]

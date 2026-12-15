@@ -2,6 +2,6 @@
  * Props for CartSummary component
  */
 export interface CartSummaryProps {
-    totalItems: number;
-    totalAmount: number;
+  totalItems: number;
+  totalAmount: number;
 }

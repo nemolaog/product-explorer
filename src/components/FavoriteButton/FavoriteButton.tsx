@@ -8,9 +8,7 @@ import { FavoriteButtonProps } from './FavoriteButton.types';
  */
 export default function FavoriteButton({ product }: FavoriteButtonProps) {
   const toggleFavorite = useFavoriteStore((state) => state.toggleFavorite);
-  const isFavorite = useFavoriteStore((state) =>
-    state.isFavorite(product.id)
-  );
+  const isFavorite = useFavoriteStore((state) => state.isFavorite(product.id));
 
   /**
    * Toggles the current product in the global favorite store.
@@ -25,8 +23,9 @@ export default function FavoriteButton({ product }: FavoriteButtonProps) {
     <button
       type="button"
       onClick={handleToggleFavorite}
+      aria-pressed={isFavorite}
       aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-      className={`absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center shadow-md transition-all duration-200 active:scale-90 ${
+      className={`absolute z-10 top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center shadow-md transition-all duration-200 active:scale-90 ${
         isFavorite
           ? 'bg-red-500 text-white hover:bg-red-600'
           : 'bg-white text-gray-500 hover:text-red-500 hover:bg-gray-50'
@@ -36,9 +35,3 @@ export default function FavoriteButton({ product }: FavoriteButtonProps) {
     </button>
   );
 }
-
-
-
-
-
-

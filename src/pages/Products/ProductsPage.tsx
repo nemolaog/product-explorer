@@ -1,101 +1,81 @@
-import ProductCard from '../../components/ProductCard/ProductCard.tsx';
-import {mockProducts} from '../../data/products.ts';
-import {useMemo, useState} from 'react';
-import SearchBar from '../../components/SearchBar/SearchBar';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { catalogSchema, categoryNames, sortSchema } from '../../types';
+import { Grid, Status } from '../../components/Catalog';
 import ProductFilters from '../../components/ProductFilters/ProductFilters';
-import { SortOption } from '../../components/ProductFilters/ProductFilters.type.ts';
-import {
-  filterProducts,
-  getProductCategories,
-} from '../../utils/productFilters';
-import EmptyState from "../../components/EmptyState.tsx";
-/**
- * ProductsPage component
- * Responsible for rendering the product catalog page
- */
-function ProductsPage() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('all');
-  const [sortOption, setSortOption] = useState<SortOption>('default');
-
-  /**
-   * Creates a unique category list from product data.
-   */
-  const categories = useMemo(() => {
-    return getProductCategories(mockProducts);
-  }, []);
-
-  /**
-   * Resets search, category filter, and sorting to their default values.
-   */
-  function handleResetFilters() {
-    setSearchQuery('');
-    setSelectedCategory('all');
-    setSortOption('default');
+import SearchBar from '../../components/SearchBar/SearchBar';
+import EmptyState from '../../components/EmptyState';
+import { request } from '../../api';
+export default function ProductsPage() {
+  const [params, set] = useSearchParams();
+  const [query, updateQuery] = useState(params.toString());
+  useEffect(() => {
+    const timer = setTimeout(() => updateQuery(params.toString()), 200);
+    return () => clearTimeout(timer);
+  }, [params]);
+  const { data, error, refetch } = useQuery({
+    queryKey: ['products', query],
+    queryFn: () => request('products?' + query, catalogSchema),
+  });
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (key !== 'page') next.delete('page');
+    if (
+      !value ||
+      (value === 'default' && key === 'sort') ||
+      (value === 'all' && key === 'category')
+    )
+      next.delete(key);
+    else next.set(key, value);
+    set(next, { replace: key === 'q', preventScrollReset: key !== 'page' });
   }
-
-  /**
-   * Filters products based on the current search query.
-   * The search checks product title, category, and description. and sort option.
-   */
-  const filteredProducts = useMemo(() => {
-    return filterProducts({
-      products: mockProducts,
-      searchQuery,
-      selectedCategory,
-      sortOption,
-    });
-  }, [searchQuery, selectedCategory, sortOption]);
-
-
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
-      {/* Page title */}
-      <h1 className="text-4xl font-bold text-gray-900 mb-8 text-center">
-        Product Explorer
-      </h1>
-      {/* Page description */}
-      <p className="text-gray-600 text-center mb-8">
-        Search and explore products from the catalog.
-      </p>
-      {/* Product search input */}
+    <section className="shell py-10">
+      <h1 className="mb-6">Explore products</h1>
       <SearchBar
-        value={searchQuery}
-        onChange={setSearchQuery}
-        placeholder="Search by title, category, or description..."
+        value={params.get('q') ?? ''}
+        onChange={(v) => change('q', v)}
+        placeholder="Search products, categories or descriptions"
       />
-      {/* Product filter and sort controls */}
       <ProductFilters
-        categories={categories}
-        selectedCategory={selectedCategory}
-        sortOption={sortOption}
-        onCategoryChange={setSelectedCategory}
-        onSortChange={setSortOption}
-        onResetFilters={handleResetFilters}
+        categories={[...categoryNames]}
+        selectedCategory={params.get('category') ?? 'all'}
+        sortOption={sortSchema.catch('default').parse(params.get('sort'))}
+        onCategoryChange={(v) => change('category', v)}
+        onSortChange={(v) => change('sort', v)}
+        onResetFilters={() => set({})}
       />
-      {/* Search result count */}
-      <p className="text-sm text-gray-500 mb-4">
-        Showing {filteredProducts.length} of {mockProducts.length} products
-      </p>
-
-      {filteredProducts.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {filteredProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-            />
-          ))}
-        </div>
-      ) : (
+      {params.toString() !== query ? (
+        <Status />
+      ) : !data ? (
+        <Status error={error} retry={refetch} />
+      ) : data.total === 0 ? (
         <EmptyState
           title="No products found"
-          description="Try changing your search keyword or filter option."
+          description="Try another search or clear your filters."
         />
+      ) : (
+        <>
+          <p className="mb-5 text-slate-600" role="status">
+            {data.total} {data.total === 1 ? 'product' : 'products'} · Page{' '}
+            {data.page} of {data.pages}
+          </p>
+          <Grid items={data.items} />
+          <div className="flex gap-5 justify-center mt-8">
+            {[-1, 1].map((d) => (
+              <button
+                className="secondary"
+                key={d}
+                disabled={data.page + d < 1 || data.page + d > data.pages}
+                onClick={() => change('page', String(data.page + d))}
+              >
+                {d < 0 ? 'Previous' : 'Next'}
+              </button>
+            ))}
+          </div>
+        </>
       )}
-
-    </div>
+    </section>
   );
 }
-
-export default ProductsPage;

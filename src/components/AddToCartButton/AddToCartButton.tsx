@@ -1,41 +1,28 @@
-import { useState } from 'react';
-
+import { useState, useRef, useEffect } from 'react';
 import { useCartStore } from '../../store/cartStore';
 import { AddToCartButtonProps } from './AddToCartButton.types';
-
-/**
- * AddToCartButton component
- * Adds a product to the global cart store and shows temporary success feedback.
- */
-function AddToCartButton({ product, className = '' }: AddToCartButtonProps) {
-  const addItem = useCartStore((state) => state.addItem);
-  const [isAdded, setIsAdded] = useState(false);
-
-  /**
-   * Adds the product to cart and temporarily shows an "Added!" state.
-   */
-  function handleAddToCart() {
-    addItem(product);
-    setIsAdded(true);
-
-    window.setTimeout(() => {
-      setIsAdded(false);
-    }, 1000);
+import { toast } from '../../api';
+export default function AddToCartButton({
+  product,
+  className,
+}: AddToCartButtonProps) {
+  const [added, set] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function add() {
+    const store = useCartStore.getState(),
+      count = store.totalItems;
+    store.addItem(product);
+    if (count === useCartStore.getState().totalItems)
+      return toast('Cart limit reached');
+    toast(product.title + ' added to cart');
+    set(true);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => set(false), 1000);
   }
-
-  const buttonStateClass = isAdded
-    ? 'bg-green-600 text-white shadow-green-200 hover:bg-green-700 focus-visible:ring-green-500'
-    : 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-lg focus-visible:ring-blue-500';
-
   return (
-    <button
-      type="button"
-      onClick={handleAddToCart}
-      className={`${className} rounded-lg font-semibold shadow-md transition-all duration-200 transform active:scale-95 active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${buttonStateClass}`}
-    >
-      {isAdded ? 'Added!' : 'Add to Cart'}
+    <button type="button" className={'primary ' + className} onClick={add}>
+      {added ? 'Added!' : 'Add to Cart'}
     </button>
   );
 }
-
-export default AddToCartButton;

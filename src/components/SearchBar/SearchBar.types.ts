@@ -8,5 +8,5 @@ export interface SearchBarProps {
 }
 
 /*
-* This component just response for input
-* */
+ * This component just response for input
+ * */

@@ -1,0 +1,10 @@
+.git
+.env*
+node_modules
+dist
+.server
+test-results
+coverage
+mobile
+docs
+*.log

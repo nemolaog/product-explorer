@@ -1,73 +1,44 @@
-import {Link} from 'react-router-dom';
-import {useCartStore} from '../../store/cartStore';
-import useScrollDirection from "../../hooks/useScrollDirection.ts";
-import {useFavoriteStore} from "../../store/favoriteStore.ts";
-
-/**
- * Header component
- * Displays main navigation and current cart item count.
- */
-
-function Header() {
-  const totalItems = useCartStore((state) => state.totalItems);
-  const scrollDirection = useScrollDirection();
-  const headerVisibilityClass =
-    scrollDirection === 'down'
-      ? '-translate-y-full'
-      : 'translate-y-0';
-  const favoriteItems = useFavoriteStore((state) => state.totalItems);
+import { Link, NavLink } from 'react-router-dom';
+import { Layers, ShoppingBag, Heart, UserRound } from 'lucide-react';
+import { useCartStore } from '../../store/cartStore';
+import { useFavoriteStore } from '../../store/favoriteStore';
+import useScrollDirection from '../../hooks/useScrollDirection';
+import { useSession } from '../../api';
+export default function Header() {
+  const cart = useCartStore((s) => s.totalItems),
+    saved = useFavoriteStore((s) => s.totalItems),
+    session = useSession((s) => s.session);
   return (
     <header
-      className={`sticky top-0 z-50 bg-white border-b border-gray-200 transition-transform duration-300 ${headerVisibilityClass}`}>
-      <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-        {/* App logo / home link */}
+      className={
+        'sticky top-0 z-50 border-b bg-white transition-transform focus-within:translate-y-0 ' +
+        (useScrollDirection() === 'down' ? '-translate-y-full' : '')
+      }
+    >
+      <div className="shell flex items-center justify-between gap-3 flex-wrap py-4">
         <Link
+          className="flex items-center gap-2 font-bold text-xl tracking-tight"
           to="/"
-          className="text-2xl font-bold text-gray-900"
         >
-          Product Explorer
+          <Layers className="text-teal-700" /> Product Explorer
         </Link>
-
-        {/* Main navigation */}
-        <nav>
-          <Link to="/products"
-                className="text-gray-700 hover:text-blue-600 transition"
-          >
-            <button className="px-2 hover:bg-amber-300">Products</button>
-          </Link>
-
-          <Link
-            to="/favorites"
-            className="text-gray-700 hover:text-blue-600 transition"
-          >
-            Favorites
-            {favoriteItems > 0 && (
-              <span
-                className="ml-2 inline-flex items-center justify-center min-w-6 h-6 px-2 rounded-full bg-red-500 text-white text-sm font-semibold">
-            {favoriteItems}
-        </span>
-            )}
-          </Link>
-
-          <Link
-            to="/cart"
-            className="relative text-gray-700 hover:text-blue-600 transition"
-          >
-            <button className="px-2 hover:bg-amber-300">Cart</button>
-
-            {/* Cart item count badge */}
-            {totalItems > 0 && (
-              <span
-                className="ml-2 inline-flex items-center justify-center min-w-6 h-6 px-2 rounded-full bg-blue-600 text-white text-sm font-semibold">
-                                {totalItems}
-                            </span>
-            )}
-          </Link>
+        <nav className="flex flex-wrap gap-4 text-sm items-center">
+          <NavLink to="/products">Products</NavLink>
+          <NavLink to="/favorites">
+            <Heart size={17} /> Favorites {saved || ''}
+          </NavLink>
+          <NavLink to="/cart">
+            <ShoppingBag size={17} /> Cart {cart || ''}
+          </NavLink>
+          <NavLink to="/account">
+            <UserRound size={17} />
+            {session ? 'Account' : 'Sign in'}
+          </NavLink>
+          {session?.user.role === 'admin' && (
+            <NavLink to="/admin">Admin</NavLink>
+          )}
         </nav>
       </div>
     </header>
-  )
+  );
 }
-
-export default Header;
-

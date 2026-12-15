@@ -1,7 +1,9 @@
-import {create} from 'zustand';
-import {persist} from 'zustand/middleware';
+import { guestItems } from './guest';
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
-import {Product} from '../types';
+import { z } from 'zod';
+import { Product, legacyProduct } from '../types';
 
 interface FavoriteState {
   items: Product[];
@@ -28,10 +30,9 @@ export const useFavoriteStore = create<FavoriteState>()(
        */
       toggleFavorite: (product) =>
         set((state) => {
-          const exists = state.items.some(
-            (item) => item.id === product.id
-          )
+          const exists = state.items.some((item) => item.id === product.id);
 
+          if (!exists && state.items.length >= 500) return state;
           const updatedItems = exists
             ? state.items.filter((item) => item.id !== product.id)
             : [...state.items, product];
@@ -52,7 +53,7 @@ export const useFavoriteStore = create<FavoriteState>()(
       removeFavorite: (productId) =>
         set((state) => {
           const updatedItems = state.items.filter(
-            (item) => item.id !== productId
+            (item) => item.id !== productId,
           );
 
           return {
@@ -71,12 +72,13 @@ export const useFavoriteStore = create<FavoriteState>()(
     }),
     {
       name: 'product-explorer-favorites',
-    }
-  )
-)
-
-
-
-
-
-
+      partialize: guestItems,
+      merge: (raw, current) => {
+        const items =
+          z.object({ items: z.array(legacyProduct).max(500) }).safeParse(raw)
+            .data?.items ?? [];
+        return { ...current, items, totalItems: items.length };
+      },
+    },
+  ),
+);

@@ -1,5 +1,5 @@
-import {ChangeEvent} from 'react';
-import {SearchBarProps} from './SearchBar.types';
+import { ChangeEvent } from 'react';
+import { SearchBarProps } from './SearchBar.types';
 
 /**
  * SearchBar component
@@ -7,11 +7,10 @@ import {SearchBarProps} from './SearchBar.types';
  */
 
 function SearchBar({
-
-                     value,
-                     onChange,
-                     placeholder = 'Search products...',
-                   }: SearchBarProps) {
+  value,
+  onChange,
+  placeholder = 'Search products...',
+}: SearchBarProps) {
   /**
    * Handles input value changes and passes the new value to parent component.
    */
@@ -22,21 +21,16 @@ function SearchBar({
   return (
     <div className="w-full max-w-xl mx-auto mb-8">
       <input
-        type="text"
+        type="search"
+        aria-label="Search products"
+        maxLength={100}
         value={value}
         onChange={handleInputChange}
         placeholder={placeholder}
         className="w-full px-4 py-3 border border-gray-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
       />
     </div>
-  )
+  );
 }
 
 export default SearchBar;
-
-
-
-
-
-
-

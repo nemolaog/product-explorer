@@ -8,5 +8,3 @@ export interface EmptyStateProps {
   description: string;
   action?: ReactNode; //can be a button, Link or nothing
 }
-
-

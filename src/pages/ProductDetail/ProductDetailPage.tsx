@@ -1,100 +1,143 @@
-import {Link, useParams} from "react-router-dom";
-import {mockProducts} from "../../data/products"
-import AddToCartButton from "../../components/AddToCartButton/AddToCartButton.tsx";
-
-/**
- * ProductDetailPage component
- * Displays detailed information for a selected product
- */
-
-function ProductDetailPage() {
-  // Get dynamic route parameter from URL
-  const {id} = useParams();
-
-  // Convert route param from string to number
-  const productID = Number(id);
-
-  // Find the matching product from mock data
-  const product = mockProducts.find((item) => item.id === productID);
-
-  // Render fallback UI when product does not exist
-  if (!product) {
-    return (
-      <div className="max-w-5xl mx-auto px-4 py-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-4">
-          Product Not Found
-        </h1>
-        <p className="text-gray-600 mb-6">
-          The product you are looking for does not exist.
-        </p>
-        <Link to="/product"
-              className="inline-block bg-blue-600 text-white px-5 py-2.5 rounded-lg hover:bg-blue-700 transition"
-        >
-          Back to Products
-        </Link>
-      </div>
-    )
-  }
-
+import ProductImage from '../../components/ProductImage';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { request, useSession, toast, ApiError } from '../../api';
+import { detailSchema } from '../../types';
+import { Grid, Status } from '../../components/Catalog';
+import AddToCartButton from '../../components/AddToCartButton/AddToCartButton';
+import FavoriteButton from '../../components/FavoriteButton/FavoriteButton';
+export default function ProductDetailPage() {
+  const { id } = useParams(),
+    session = useSession((s) => s.session);
+  const { data, error, refetch } = useQuery({
+    queryKey: ['products', 'detail', id],
+    queryFn: () =>
+      request('products/' + encodeURIComponent(id ?? ''), detailSchema),
+  });
+  const review = useMutation({
+    mutationFn: (form: FormData) =>
+      request('products/' + id + '/review', detailSchema, 'PUT', {
+        stars: Number(form.get('stars')),
+        text: form.get('text'),
+      }),
+    onSuccess: () => {
+      void refetch();
+      toast('Review saved');
+    },
+  });
+  useEffect(() => {
+    if (data)
+      useSession.setState((s) => ({
+        recent: [
+          data.product,
+          ...s.recent.filter((p) => p.id !== data.product.id),
+        ].slice(0, 4),
+      }));
+  }, [data]);
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
-      {/*Back navigation*/}
-      <Link to="/products"
-            className="inline-block text-blue-600 hover:text-blue-700 mb-6"
-      >
+    <div className="shell py-10 space-y-8">
+      <Link to="/products" className="text-teal-800">
         ← Back to Products
       </Link>
-
-      {/* Product detail layout */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 bg-white rounded-xl shadow-sm overflow-hidden">
-
-        {/* Product image */}
-        <div className="bg-gray-100">
-          <img
-            src={product.image}
-            alt={product.title}
-            className="w-full h-full object-cover"
-          />
-        </div>
-
-        {/* Product information */}
-        <div className="p-6 flex flex-col">
-
-          {/* Product category */}
-          <p className="text-sm text-gray-500 mb-2">
-            {product.category}
-          </p>
-
-          {/* Product title */}
-          <h1 className="text-3xl font-bold text-gray-900 mb-4">
-            {product.title}
-          </h1>
-
-          {/* Product price */}
-          <p className="text-4xl font-bold text-blue-600 mb-4">
-            ${product.price.toFixed(2)}
-          </p>
-
-          {/* Product rating */}
-          <p className="text-gray-600 mb-6">
-            Rating: {product.rating.rate} / 5 · {product.rating.count} reviews
-          </p>
-
-          {/* Product description */}
-          <p className="text-gray-700 leading-7 mb-8">
-            {product.description}
-          </p>
-
-          {/* Add to cart button */}
-          <AddToCartButton
-            product={product}
-            className="mt-auto w-full py-3"
-          />
-        </div>
-      </div>
+      {error instanceof ApiError && error.status === 404 ? (
+        <h1>Product Not Found</h1>
+      ) : !data ? (
+        <Status error={error} retry={refetch} />
+      ) : (
+        <>
+          <section className="grid md:grid-cols-2 gap-8">
+            <div className="relative">
+              <FavoriteButton product={data.product} />
+              <ProductImage
+                product={data.product}
+                className="w-full rounded-2xl h-80"
+              />
+            </div>
+            <div className="space-y-5">
+              <p>
+                {data.product.category} / {data.product.kind}
+              </p>
+              <h1>{data.product.title}</h1>
+              <p className="text-2xl font-bold text-teal-800">
+                ${data.product.price.toFixed(2)}
+              </p>
+              <p>{data.product.description}</p>
+              <dl>
+                {data.product.attributes.map((a, i) => (
+                  <div className="flex justify-between py-2 border-b" key={i}>
+                    <dt>{a.name}</dt>
+                    <dd>{a.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <AddToCartButton
+                key={id}
+                product={data.product}
+                className="w-full"
+              />
+            </div>
+          </section>
+          <section className="panel">
+            <h2>Reviews</h2>
+            {data.product.rating.count > 0 && (
+              <p>
+                Catalog rating · {data.product.rating.rate}/5 (
+                {data.product.rating.count} ratings)
+              </p>
+            )}
+            {data.reviews.map((r, i) => (
+              <p key={i}>
+                <strong>
+                  {r.name} · {r.stars}/5
+                </strong>{' '}
+                {r.text}
+              </p>
+            ))}
+            {!data.reviews.length && <p>No community reviews yet.</p>}
+            {session ? (
+              <form
+                key={id}
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  review.mutate(new FormData(e.currentTarget));
+                }}
+              >
+                <label>
+                  Stars
+                  <select name="stars">
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Your review
+                  <textarea
+                    name="text"
+                    minLength={2}
+                    maxLength={500}
+                    required
+                  />
+                </label>
+                <button className="secondary" disabled={review.isPending}>
+                  Save review
+                </button>
+                {review.error && <p role="alert">{review.error.message}</p>}
+              </form>
+            ) : (
+              <Link to="/account">Sign in to review</Link>
+            )}
+          </section>
+          {data.recommendations.length > 0 && (
+            <section>
+              <h2>Related products</h2>
+              <Grid items={data.recommendations} />
+            </section>
+          )}
+        </>
+      )}
     </div>
-  )
-
+  );
 }
-
-export default ProductDetailPage;

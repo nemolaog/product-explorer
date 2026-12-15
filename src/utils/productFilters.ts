@@ -1,5 +1,5 @@
 import { Product } from '../types';
-import { SortOption } from "../components/ProductFilters/ProductFilters.type.ts";
+import type { SortOption } from '../components/ProductFilters/ProductFilters.type';
 
 interface FilterProductsParams {
   products: Product[];
@@ -13,11 +13,11 @@ interface FilterProductsParams {
  * This keeps product filtering logic reusable and separate from page UI logic.
  */
 export function filterProducts({
-                                 products,
-                                 searchQuery,
-                                 selectedCategory,
-                                 sortOption,
-                               }:FilterProductsParams):Product[] {
+  products,
+  searchQuery,
+  selectedCategory,
+  sortOption,
+}: FilterProductsParams): Product[] {
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   let filteredProducts = products.filter((product) => {
@@ -32,22 +32,17 @@ export function filterProducts({
       description.includes(normalizedQuery);
 
     const matchesCategory =
-      selectedCategory === 'all' ||
-      product.category === selectedCategory;
+      selectedCategory === 'all' || product.category === selectedCategory;
 
     return matchesSearch && matchesCategory;
   });
 
   if (sortOption === 'price-low-high') {
-    filteredProducts = [...filteredProducts].sort(
-      (a, b) => a.price - b.price
-    );
+    filteredProducts = [...filteredProducts].sort((a, b) => a.price - b.price);
   }
 
   if (sortOption === 'price-high-low') {
-    filteredProducts = [...filteredProducts].sort(
-      (a, b) => b.price - a.price
-    );
+    filteredProducts = [...filteredProducts].sort((a, b) => b.price - a.price);
   }
 
   return filteredProducts;
@@ -57,11 +52,5 @@ export function filterProducts({
  * Extracts unique product categories from product data.
  */
 export function getProductCategories(products: Product[]): string[] {
-  return Array.from(
-    new Set(products.map((product) => product.category))
-  );
+  return Array.from(new Set(products.map((product) => product.category)));
 }
-
-
-
-

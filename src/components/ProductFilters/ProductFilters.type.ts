@@ -1,7 +1,9 @@
 /**
  * Sort options available for product listing.
  */
-export type SortOption = 'default' | 'price-low-high' | 'price-high-low';
+import type { z } from 'zod';
+import type { sortSchema } from '../../types';
+export type SortOption = z.infer<typeof sortSchema>;
 
 /**
  * Props for ProductFilters component.
