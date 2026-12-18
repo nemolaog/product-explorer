@@ -77,6 +77,6 @@ ADB reverse 将模拟器的 127.0.0.1:8080 映射到 Windows 回环地址。设�
 node scripts/cross-platform.mjs
 ```
 
-流程覆盖 Web 注册与写入、Android 搜索、属性、关联推荐、登录和恢复、Android 更新数量及取消收藏、Web 重新登录核对、Web 删除和 Android Refresh。需要截图时仅在测试终端设置 CAPTURE_DEMO=1，截图写入 docs/images。当前跨端同步通过登录、手动刷新和写入前读取完成，没有后台实时推送。
+脚本先用 Web 注册、收藏和加购，再让 Android 搜索商品、查看属性和推荐、登录并改量。保持另一端旧状态，交替提交收藏与数量操作，检查独立编辑自动合并、删除与改量冲突提示、手动刷新和重新登录。两个客户端都应使用刚构建的版本。运行期间不要手动操作模拟器或测试窗口，以免触发额外刷新。需要截图时仅在测试终端设置 CAPTURE_DEMO=1，截图写入 docs/images。
 
 结束后可用 adb.exe -s emulator-5580 emu kill 关闭专用模拟器。使用 .\scripts\stack.ps1 down 停止容器并保留卷。不要使用删除卷参数。

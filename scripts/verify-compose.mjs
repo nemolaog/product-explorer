@@ -37,7 +37,11 @@ const { token } =
 const admin = (
   await api('login', { email: ADMIN_EMAIL, password: ADMIN_PASSWORD })
 ).token;
-const basket = { favorites: [1, 3], cart: [{ id: 1, quantity: 2 }] };
+const basket = {
+  version: 1,
+  favorites: [1, 3],
+  cart: [{ id: 1, quantity: 2 }],
+};
 const title = 'Persistence ' + RUN_ID;
 const sample = {
   title,
@@ -60,14 +64,140 @@ if (STEP === 'write') {
     const indexes = await mongo.db().collection(collection).indexes();
     assert.ok(indexes.some((index) => index.key[key] === 1));
   }
+  // Exercise migration on this run's isolated account only.
+  const collection = mongo.db().collection('baskets');
+  const legacy = { cart: basket.cart, favorites: [3] };
+  await collection.insertOne({ _id: credentials.email, value: legacy });
+  assert.deepEqual(await api('basket', undefined, token), {
+    ...legacy,
+    version: 0,
+  });
   await mongo.close();
-  await api('basket', basket, token, 'PUT');
-  await api('orders', { cart: basket.cart, requestId: randomUUID() }, token);
+  const put = (version) =>
+    fetch('http://127.0.0.1:3000/api/basket', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ ...basket, version }),
+    });
+  for (const version of [0, 1]) {
+    const responses = await Promise.all([put(version), put(version)]);
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+  }
+  assert.deepEqual(await api('basket', undefined, token), {
+    ...basket,
+    version: 2,
+  });
+  console.log('PASS legacy migration and concurrent updates');
+  const requestId = randomUUID();
+  const checkout = (id, cart = basket.cart) =>
+    fetch('http://127.0.0.1:3000/api/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ cart, requestId: id, basketVersion: 2 }),
+    });
+  const ids = [requestId, randomUUID()];
+  const attempts = await Promise.all(
+    [...ids, ...ids].map((id) => checkout(id)),
+  );
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 201, 409, 409]);
+  const [first, second] = await Promise.all(
+    attempts.filter((r) => r.ok).map((r) => r.json()),
+  );
+  assert.deepEqual(first, second);
+  assert.equal(
+    (await checkout(first.id, [{ id: 1, quantity: 1 }])).status,
+    409,
+  );
+  const empty = await api('basket', undefined, token);
+  assert.deepEqual(empty, { ...basket, version: 3, cart: [] });
+  // Reproduce a crash after committing the basket but before projecting the next order.
+  const next = await api(
+    'basket',
+    { ...empty, cart: basket.cart },
+    token,
+    'PUT',
+  );
+  const probe = new MongoClient(process.env.MONGO_URL);
+  try {
+    await probe.connect();
+    console.log(
+      'MongoDB',
+      (await probe.db().command({ buildInfo: 1 })).version,
+    );
+    const result = await probe
+      .db()
+      .collection('baskets')
+      .updateOne(
+        {
+          _id: credentials.email,
+          'value.version': next.version,
+          pending: { $exists: false },
+        },
+        {
+          $set: {
+            value: { ...empty, version: next.version + 1 },
+            pending: {
+              ...first,
+              id: randomUUID(),
+              owner: credentials.email,
+              basketVersion: next.version,
+            },
+          },
+        },
+      );
+    assert.equal(result.modifiedCount, 1);
+  } finally {
+    await probe.close();
+  }
+  console.log('PASS concurrent checkouts and payload mismatch');
   await api('products', sample, admin);
 } else {
-  assert.deepEqual(await api('basket', undefined, token), basket);
+  if (STEP === 'read') {
+    const probe = new MongoClient(process.env.MONGO_URL);
+    try {
+      await probe.connect();
+      const row = await probe
+        .db()
+        .collection('baskets')
+        .findOne({ _id: credentials.email });
+      assert.equal(row.pending, undefined);
+      assert.equal(
+        await probe
+          .db()
+          .collection('orders')
+          .countDocuments({ 'value.owner': credentials.email }),
+        2,
+      );
+      console.log('PASS startup recovery before first basket read');
+      const original = await probe.db().collection('orders').findOne({
+        'value.owner': credentials.email,
+        'value.basketVersion': 2,
+      });
+      const replay = await api('orders', {
+        requestId: original.value.id,
+        basketVersion: 2,
+        cart: basket.cart,
+      }, token);
+      assert.equal(replay.id, original.value.id);
+      assert.equal(replay.created, original.value.created);
+      console.log('PASS idempotent retry after restart');
+    } finally {
+      await probe.close();
+    }
+  }
+  assert.deepEqual(await api('basket', undefined, token), {
+    ...basket,
+    cart: [],
+    version: 5,
+  });
   const orders = await api('orders', undefined, token);
-  assert.equal(orders.length, 1);
+  assert.equal(orders.length, 2);
   assert.equal(orders[0].totalCents, 17998);
 }
 const search = async () => (await api('products?q=' + RUN_ID)).items;

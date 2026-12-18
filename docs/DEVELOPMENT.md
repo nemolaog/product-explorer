@@ -20,7 +20,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-`npm ci` 按 lockfile 重装依赖，后续正常启动只需第二行。等待 NestJS 启动后，打开 Vite 输出的实际地址。在另一个终端检查服务。
+`npm ci` 按 lockfile 重装依赖，后续正常启动只需第二行。Vite 输出地址后即可打开。若 NestJS 还在编译，商品区域会显示 Loading… 并自动重试。在另一个终端检查服务。
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:3000/api/health
@@ -63,9 +63,41 @@ npm.cmd audit
 
 | 现象 | 第一项检查 |
 | --- | --- |
-| 首页出现加载失败 | 先访问对应后端的 /api/health，再检查 Vite 代理端口 |
+| 首页出现加载失败 | 自动重试耗尽后访问对应后端的 /api/health，再检查 Vite 代理端口 |
 | 后端修改没生效 | npm 模式重新编译并启动 API，Compose 模式重新构建对应镜像 |
 | 登录后没有 Admin | 核对邮箱是否已作为 customer 注册，以及当前连接的数据库 |
 | 测试与本地商品不一致 | 检查测试使用的独立种子和用户数据，避免在演示库上重放故障注入 |
 
 [首页 E2E](../e2e/showcase.spec.ts) 检查 320、375、768、1024px 横向溢出。需要更新 README 截图时，在当前 PowerShell 设置 `$env:CAPTURE_DEMO='1'` 后执行 E2E，完成后清除该变量。检查截图内容再提交。
+
+## 购物车与收藏回归
+
+1. 运行 `npm test` 检查三方合并、同版本并发请求、用户隔离与过期结账。运行 `npm run e2e`，其中 basket.spec.ts 会拦截一次写入，模拟另一端加购，再验证 Retry sync 和窗口焦点刷新。
+2. 按 [Windows 指南](WINDOWS.md) 构建最新 Web、API 和 APK。等四个容器健康后运行 `.\scripts\stack.ps1 verify`。脚本会重启服务，结束后再执行 `node scripts/cross-platform.mjs`。
+3. 手动检查时，两端登录同一测试账号。Android 加一件，Web 在未刷新的情况下取消收藏。检查数量与收藏都同步。再让 Android 改量，Web 用旧状态删除同一行，确认出现冲突提示且数量采用最新值。
+
+Web 显示 Sync interrupted 时保持页面打开并点击 Retry sync。同步中或失败时暂停结账。首次合并失败后，在同一标签页刷新并登录原账号即可恢复游客贡献。普通账号编辑仍在内存中。Android 网络失败后先 Refresh 再决定是否重做。协议与升级要求见 [API](API.md)。
+
+## 交易回归
+
+- `npm test` 在内存 API 中注入计价期间的写入、订单插入前失败和插入确认丢失。模拟故障会产生预期的 HTTP 500 日志，测试随后断言数据恢复和订单唯一性。
+- `npm run build` 后执行 `npm run e2e`。checkout.spec.ts 使用临时账号和商品，验证 Guest 账号隔离、下架移除、结账响应丢失、快照失败重试和另一设备写入。
+- 仅在隔离的 explorercheck 上运行 `.\scripts\stack.ps1 verify`。先等待 API、MongoDB 和 Redis 健康。脚本对本轮随机账号模拟已消费但尚未写入 orders 的状态，重启后在首次购物请求前核对数据库，再重放原请求。脚本会停启服务并保留测试记录，禁止指向业务库。
+- 故障排查时先恢复数据库可写状态，再用原账号读取购物车和订单。不要手动清空 pending 或对新版本补发旧的清空请求。
+- `verify-compose.sh` 最后在 API 容器内通过 stdin 执行 `scripts/verify-checkout.mjs`。它从已编译的服务启动第二个进程并监听随机回环端口。测试需要与主进程共享 JWT 配置和同一个隔离 MongoDB。成功时输出 `PASS two API processes`，结束时关闭第二个 NestJS 实例。
+
+## 多标签页、冷恢复和持续并发
+
+`npm run e2e` 的 checkout.spec.ts 使用同一 Edge context 的三个标签页，覆盖游客并发加购、登录认领、同账号编辑与订单状态、另一账号隔离。登录仅对当前标签页有效。
+
+本机专用 ExplorerDocker 环境先用 `.\scripts\stack.ps1 up` 构建最新镜像。另开终端，逐项运行下列命令。测试结束后按需执行 down，保留命名卷。
+
+```powershell
+.\scripts\stack.ps1 restore
+.\scripts\stack.ps1 stress
+.\scripts\stack.ps1 down
+```
+
+restore 仅演练合成数据。scripts/verify-restore.sh 在 explorercheck_default 网络启动未发布端口的临时 MongoDB 8。源应用退出后停止写入，用 mongodump 导出 gzip 归档，停止源容器，再新建独立空库。校验归档 SHA-256 后用 mongorestore 恢复。先比较按 ID 排序的文档与索引摘要，再启动应用验证读取和写入。临时目录权限受 umask 077 限制，退出时清理归档和容器。此命令不会为现有业务卷创建可留存备份。
+
+stress 使用隔离库中的随机演示账号，保留测试订单。每轮先发 4 个并发结账请求，再让结账与购物车修改竞争，最后检查重试结果、版本、两端明细和订单全集。32 轮之间等待 3.2 秒，保持 API 限流。统计不含登录和初始化，耗时包含轮间等待，延迟分位数只统计发出请求到解析响应。若刚运行其他负载测试，等本轮 60 秒限流窗口结束再执行。

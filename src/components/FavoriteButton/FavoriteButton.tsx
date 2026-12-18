@@ -1,3 +1,4 @@
+import { editBasket } from '../../api';
 import { MouseEvent } from 'react';
 import { useFavoriteStore } from '../../store/favoriteStore';
 import { FavoriteButtonProps } from './FavoriteButton.types';
@@ -17,7 +18,10 @@ export default function FavoriteButton({ product }: FavoriteButtonProps) {
     event.preventDefault();
     event.stopPropagation();
 
-    toggleFavorite(product);
+    editBasket(() => {
+      if (useFavoriteStore.getState().isFavorite(product.id) === isFavorite)
+        toggleFavorite(product);
+    });
   }
   return (
     <button

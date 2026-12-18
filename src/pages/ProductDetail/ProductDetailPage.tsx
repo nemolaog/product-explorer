@@ -2,7 +2,13 @@ import ProductImage from '../../components/ProductImage';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { request, useSession, toast, ApiError } from '../../api';
+import {
+  productReadOptions,
+  request,
+  useSession,
+  toast,
+  ApiError,
+} from '../../api';
 import { detailSchema } from '../../types';
 import { Grid, Status } from '../../components/Catalog';
 import AddToCartButton from '../../components/AddToCartButton/AddToCartButton';
@@ -11,6 +17,7 @@ export default function ProductDetailPage() {
   const { id } = useParams(),
     session = useSession((s) => s.session);
   const { data, error, refetch } = useQuery({
+    ...productReadOptions,
     queryKey: ['products', 'detail', id],
     queryFn: () =>
       request('products/' + encodeURIComponent(id ?? ''), detailSchema),

@@ -5,6 +5,7 @@ import { request, useSession, logout, signIn, toast } from '../api';
 import { userSchema, sessionSchema, orderSchema, Session } from '../types';
 import { Status } from '../components/Catalog';
 function Profile({ session }: { session: Session }) {
+  const syncing = useSession((s) => s.syncing);
   const orders = useQuery({
     queryKey: ['orders', session.user.email],
     queryFn: () => request('orders', orderSchema.array()),
@@ -13,6 +14,7 @@ function Profile({ session }: { session: Session }) {
     mutationFn: (form: FormData) =>
       request('me', userSchema, 'PUT', { name: form.get('name') }),
     onSuccess: (user) => {
+      if (useSession.getState().session?.token !== session.token) return;
       useSession.setState({ session: { ...session, user } });
       toast('Profile updated');
     },
@@ -26,7 +28,18 @@ function Profile({ session }: { session: Session }) {
     <div className="space-y-6">
       <div className="flex justify-between">
         <h1>Account</h1>
-        <button onClick={logout}>Sign out</button>
+        <button
+          disabled={syncing}
+          onClick={() => {
+            if (
+              !useSession.getState().syncError ||
+              confirm('Unsaved changes will be lost. Sign out?')
+            )
+              logout();
+          }}
+        >
+          Sign out
+        </button>
       </div>
       <form
         className="panel"

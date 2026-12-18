@@ -23,7 +23,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 @Serializable data class Credentials(val email:String, val password:String)
 @Serializable data class Session(val token:String)
 @Serializable data class Line(val id:Long, val quantity:Int)
-@Serializable data class Basket(val cart:List<Line> = emptyList(), val favorites:List<Long> = emptyList()) {
+@Serializable data class Snapshot(val basket:Basket, val products:List<Product>)
+@Serializable data class Basket(val cart:List<Line> = emptyList(), val favorites:List<Long> = emptyList(), val version:Long = 0) {
+    // Android submits a single user action at a time.
+    fun rebase(desired:Basket, latest:Basket):Basket? {
+        val before = cart.associate { it.id to it.quantity }
+        val after = desired.cart.associate { it.id to it.quantity }
+        val merged = latest.cart.associate { it.id to it.quantity }.toMutableMap()
+        for (id in before.keys + after.keys) {
+            val target = after[id]
+            if (before[id] == target || merged[id] == target) continue
+            if (before[id] != merged[id]) return null
+            if (target == null) merged.remove(id) else merged[id] = target
+        }
+        val saved = (latest.favorites - (favorites - desired.favorites).toSet()) +
+            (desired.favorites - favorites)
+        return latest.copy(cart=merged.map { Line(it.key,it.value) },favorites=saved.distinct())
+    }
     fun subtotal(products:Map<Long,Product>):Long? {
         var total = 0L
         for (line in cart) {
@@ -63,11 +79,13 @@ class Explorer:ViewModel() {
             token?.let { request.header("Authorization","Bearer $it") }
             http.newCall(request.build()).execute().use { result ->
                 if (result.code == 401) throw Unauthorized()
+                if (result.code == 409) throw StaleBasket()
                 check(result.isSuccessful) { "Request failed (${result.code})" }
                 json.decodeFromString<T>(requireNotNull(result.body).string())
             }
         }
     private class Unauthorized:Exception()
+    private class StaleBasket:Exception()
     private fun runTask(block:suspend () -> Unit) {
         if (busy) return
         viewModelScope.launch {
@@ -101,20 +119,30 @@ class Explorer:ViewModel() {
         loggedIn = true
     }
     private suspend fun reloadBasket() {
-        val next = call<Basket>("basket")
-        val snapshots = call<List<Product>>("basket/products")
-        basket = next
-        savedProducts = snapshots.associateBy { it.id }
+        val snapshot = call<Snapshot>("basket/snapshot")
+        basket = snapshot.basket
+        savedProducts = snapshot.products.associateBy { it.id }
     }
     fun refresh() = runTask { reloadBasket() }
     fun save(next:Basket) = runTask {
-        if (call<Basket>("basket") != basket) {
-            reloadBasket()
-            error = "Another device updated your basket. Review the changes and try again."
-            return@runTask
+        var proposed = next
+        repeat(3) { attempt ->
+            val base = basket
+            try {
+                basket = call<Basket>("basket","PUT",json.encodeToString(proposed))
+                selected?.let { savedProducts = savedProducts + (it.id to it) }
+                return@runTask
+            } catch (e:StaleBasket) {
+                reloadBasket()
+                val merged = base.rebase(proposed,basket)
+                if (merged == null || attempt == 2) {
+                    error = "Cart changed on another device. Review the latest quantities and try again."
+                    return@runTask
+                }
+                if (merged == basket) return@runTask
+                proposed = merged
+            }
         }
-        basket = call<Basket>("basket","PUT",json.encodeToString(next))
-        selected?.let { savedProducts = savedProducts + (it.id to it) }
     }
     fun logout() {
         token = null

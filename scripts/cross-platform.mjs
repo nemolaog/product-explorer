@@ -98,8 +98,48 @@ try {
       'docs/images/android-basket.png',
       adb('exec-out', 'screencap', '-p'),
     );
+  const conflict = () =>
+    page.waitForResponse(
+      (r) => r.url().endsWith('/api/basket') && r.status() === 409,
+    );
+  const staleFavorite = conflict();
+  await sync(() =>
+    product.getByRole('button', { name: 'Remove from favorites' }).click(),
+  );
+  await staleFavorite;
+  await page.getByRole('link', { name: 'Cart 2' }).click();
+  await tap('+');
+  await locate('Subtotal: USD 269.97');
+  await locate('No favorites yet');
+  console.log('PASS both clients merged independent stale edits');
+  const staleRemoval = conflict();
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await staleRemoval;
+  await expect(page.getByText(/Cart changed on another device/)).toBeVisible();
+  await expect(page.getByText(/3 items/)).toContainText('269.97');
+  await sync(() => page.getByLabel(/Decrease/).click());
+  await tap('+');
+  await locate('Subtotal: USD 179.98');
+  await locate(
+    'Cart changed on another device. Review the latest quantities and try again.',
+  );
+  console.log(
+    'PASS conflicting removal and quantity changes kept current server quantity',
+  );
+  await page.getByRole('link', { name: 'Products', exact: true }).click();
+  await sync(() =>
+    product.getByRole('button', { name: 'Add to favorites' }).click(),
+  );
+  await tap('Refresh');
   await tap('Remove');
   await locate('No favorites yet');
+  await page.getByRole('button', { name: /Refresh cart/ }).click();
+  await expect(
+    product.getByRole('button', { name: 'Add to favorites' }),
+  ).toBeVisible();
+  console.log(
+    'PASS Android unfavorite restored on Web without signing in again',
+  );
   await page.goto('/account');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel(/Password/).fill(password);
@@ -110,7 +150,7 @@ try {
   ).toBeVisible();
   await page.getByRole('link', { name: 'Cart 2' }).click();
   await expect(page.getByText(/2 items/)).toContainText('179.98');
-  console.log('PASS Android quantity and favorite changes restored on Web');
+  console.log('PASS Merged quantity and favorites restored on Web');
   await sync(() => page.getByRole('button', { name: 'Remove' }).click());
   await tap('Refresh');
   await locate('Your cart is empty');

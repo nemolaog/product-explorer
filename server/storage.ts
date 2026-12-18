@@ -11,6 +11,7 @@ import { z } from 'zod';
 import {
   productSchema,
   basket,
+  Basket,
   userSchema,
   orderSchema,
   reviewSchema,
@@ -18,7 +19,12 @@ import {
 import { seedProducts } from '../src/data/products';
 
 export const account = userSchema.extend({ hash: z.string() });
-export const purchase = orderSchema.extend({ owner: z.string() });
+export const purchase = orderSchema.extend({
+  owner: z.string(),
+  basketVersion: basket.shape.version.optional(),
+});
+type Purchase = z.infer<typeof purchase>;
+export const orderKey = (owner: string, id: string) => owner + ':' + id;
 export const review = reviewSchema.extend({
   owner: z.string(),
   productId: z.number(),
@@ -78,6 +84,109 @@ class Table<T> {
     else this.rows.delete(key);
   }
 }
+const storedBasket = basket.extend({
+  version: basket.shape.version.default(0),
+});
+class BasketTable {
+  private rows = new Map<string, Basket>();
+  private pending = new Map<string, Purchase>();
+  constructor(
+    private orders: Table<Purchase>,
+    private client?: MongoClient,
+  ) {}
+  private get db() {
+    return this.client
+      ?.db()
+      .collection<Row & { pending?: Purchase }>('baskets');
+  }
+
+  // Only remove the outbox entry after the immutable order has been inserted.
+  private async project(owner: string, order: Purchase) {
+    if (order.owner !== owner) throw Error('Invalid checkout owner');
+    const key = orderKey(owner, order.id);
+    try {
+      await this.orders.put(key, order, true);
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+      const saved = await this.orders.get(key);
+      if (
+        !saved ||
+        saved.owner !== owner ||
+        saved.basketVersion !== order.basketVersion
+      )
+        throw error;
+    }
+    if (this.db)
+      await this.db.updateOne(
+        { _id: owner, 'pending.id': order.id },
+        { $unset: { pending: '' } },
+      );
+    else if (this.pending.get(owner)?.id === order.id)
+      this.pending.delete(owner);
+  }
+  async recoverAll() {
+    if (this.db) {
+      for await (const row of this.db.find({ pending: { $exists: true } }))
+        await this.project(row._id, purchase.parse(row.pending));
+    } else {
+      for (const [owner, order] of this.pending)
+        await this.project(owner, order);
+    }
+  }
+  async get(key: string): Promise<Basket> {
+    const row = this.db
+      ? await this.db.findOne({ _id: key })
+      : { value: this.rows.get(key), pending: this.pending.get(key) };
+    if (row?.pending) await this.project(key, purchase.parse(row.pending));
+    return storedBasket.parse(row?.value ?? { cart: [], favorites: [] });
+  }
+  async save(key: string, input: Basket, pending?: Purchase): Promise<Basket> {
+    const { version } = input;
+    const value = basket.parse({ ...input, version: version + 1 });
+    const conflict = new ConflictException(
+      'Basket changed. Refresh and retry.',
+    );
+    if (!this.db) {
+      // No await between comparison and replacement.
+      if (
+        this.pending.has(key) ||
+        (this.rows.get(key)?.version ?? 0) !== version
+      )
+        throw conflict;
+      this.rows.set(key, value);
+      if (pending) {
+        this.pending.set(key, pending);
+        await this.project(key, pending);
+      }
+      return value;
+    }
+    // A missing version is a pre-migration document. Only version zero can insert.
+    const filter =
+      version === 0
+        ? {
+            _id: key,
+            $or: [
+              { 'value.version': 0 },
+              { 'value.version': { $exists: false } },
+            ],
+          }
+        : { _id: key, 'value.version': version };
+    try {
+      const result = await this.db.replaceOne(
+        { ...filter, pending: { $exists: false } },
+        pending ? { value, pending } : { value },
+        { upsert: version === 0 },
+      );
+      if (!result.matchedCount && !result.upsertedCount) throw conflict;
+    } catch (error) {
+      if (error instanceof MongoServerError && error.code === 11000)
+        throw conflict;
+      throw error;
+    }
+    if (pending) await this.project(key, pending);
+    return value;
+  }
+}
 @Injectable()
 export class Storage implements OnModuleInit, OnModuleDestroy {
   private mongo = process.env.MONGO_URL
@@ -96,7 +205,7 @@ export class Storage implements OnModuleInit, OnModuleDestroy {
   products = new Table(productSchema, 'products', this.mongo);
   users = new Table(account, 'users', this.mongo);
   orders = new Table(purchase, 'orders', this.mongo);
-  baskets = new Table(basket, 'baskets', this.mongo);
+  baskets = new BasketTable(this.orders, this.mongo);
   reviews = new Table(review, 'reviews', this.mongo);
   private log = new Logger(Storage.name);
   private cacheReady = false;
@@ -110,6 +219,7 @@ export class Storage implements OnModuleInit, OnModuleDestroy {
         .collection('products')
         .createIndex({ 'value.category': 1, 'value.price': 1 });
     }
+    await this.baskets.recoverAll();
     if (this.cache) {
       this.cache.on('error', () => {
         if (this.cacheReady) this.log.warn('Using uncached catalog');

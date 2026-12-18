@@ -15,4 +15,5 @@ docker compose stop redis
 probe degraded
 docker compose start redis
 probe restored
+docker compose exec -T -e "CHECK_PROJECT=$COMPOSE_PROJECT_NAME" api node --input-type=module < scripts/verify-checkout.mjs
 echo 'Persistence and cache checks passed'

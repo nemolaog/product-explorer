@@ -1,4 +1,4 @@
-import { guestItems } from './guest';
+import { guestItems, guestStorage } from './guest';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -72,6 +72,7 @@ export const useFavoriteStore = create<FavoriteState>()(
     }),
     {
       name: 'product-explorer-favorites',
+      storage: guestStorage<Product>(),
       partialize: guestItems,
       merge: (raw, current) => {
         const items =

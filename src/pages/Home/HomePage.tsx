@@ -8,7 +8,7 @@ import {
   House,
   Watch,
 } from 'lucide-react';
-import { request, useSession } from '../../api';
+import { productReadOptions, request, useSession } from '../../api';
 import { Grid, Status } from '../../components/Catalog';
 import { categoryNames, catalogSchema } from '../../types';
 
@@ -22,6 +22,7 @@ const categoryIcons = {
 export default function HomePage() {
   const recent = useSession((s) => s.recent);
   const { data, error, refetch } = useQuery({
+    ...productReadOptions,
     queryKey: ['products', 'featured'],
     queryFn: () => request('products?limit=4', catalogSchema),
   });

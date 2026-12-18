@@ -1,14 +1,53 @@
 import { Outlet, ScrollRestoration } from 'react-router-dom';
 import Header from '../Header/Header';
-import { useSession } from '../../api';
+import { useEffect } from 'react';
+import { refreshGuest, refreshBasket, useSession } from '../../api';
 export default function Layout() {
-  const message = useSession((s) => s.message);
+  const { message, session, syncError, syncing } = useSession();
+  useEffect(() => {
+    const storage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === 'product-explorer-cart' ||
+        event.key === 'product-explorer-favorites'
+      )
+        refreshGuest();
+    };
+    window.addEventListener('storage', storage);
+    window.addEventListener('focus', refreshBasket);
+    window.addEventListener('online', refreshBasket);
+    return () => {
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('focus', refreshBasket);
+      window.removeEventListener('online', refreshBasket);
+    };
+  }, []);
   return (
     <div className="min-h-screen flex flex-col">
       <a href="#main" className="sr-only focus:not-sr-only">
         Skip to content
       </a>
       <Header />
+      {session && (
+        <div className="shell flex gap-3 items-center justify-end w-full text-sm py-2">
+          {syncError && (
+            <span className="text-red-700" role="alert">
+              {syncError}
+            </span>
+          )}
+          <button
+            className="text-teal-800 font-semibold"
+            onClick={refreshBasket}
+            disabled={syncing}
+          >
+            {syncing
+              ? 'Syncing…'
+              : syncError
+                ? 'Retry sync'
+                : 'Refresh cart & favorites'}
+          </button>
+        </div>
+      )}
       <main className="flex-1" id="main">
         <Outlet />
       </main>

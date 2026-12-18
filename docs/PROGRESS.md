@@ -1,33 +1,55 @@
-# 开发进度 · 2026-12-14
+# 开发进度 · 2026-12-18
 
-## 已验证的基线
+## 独立审查修复
 
-代码基线为已推送至 `main` 的 [369c0fe](https://github.com/nemolaog/product-explorer/commit/369c0fe273893aeaef47f13f5996b017793d6d33)。网站尚未公开部署。启动 [本地 Compose](DEPLOYMENT.md) 后可访问 [商店](http://127.0.0.1:8080)。专用 G 盘环境见 [Windows 联调指南](WINDOWS.md)。
+基线为 main 的 `0c6d73a9d67a2397138a5ff132bc932d01c99e99` 及当时工作区的版本化 Basket 和首屏加载修改。
+
+| 编号 | 本轮变更和证据 |
+| --- | --- |
+| PE-001 | 整篮消费与 pending 订单一起条件写入。计价期间改量会阻止旧订单，消费后的新加购不被重放清除 |
+| PE-002 | 账号内按 UUID 重放，版本和数量参与等价判断。覆盖并发、响应丢失、重启、取消和账号隔离 |
+| PE-003 | 购物车与收藏单列下架项。实测管理员删除、排除金额、单独删除、旧写入被拒、重新登录、下单及 Clear Cart |
+| PE-004 | 访客首次 PUT 中断后同标签页刷新，其他账号看不到，原账号重新登录可恢复 |
+| PE-011 | 修复前 4 项 API 及 2 项 Edge 新测试失败，修复后全部通过。额外注入订单插入确认丢失、失效商品和结账后首次快照读取失败 |
+
+## 验证范围
+
+本轮执行 Web、API 和隔离数据库回归。Android、设备联调和远程 CI 行沿用此前记录，未在本轮复跑。网站尚未公开部署。启动 [本地 Compose](DEPLOYMENT.md) 后可访问 [商店](http://127.0.0.1:8080)。专用 G 盘环境见 [Windows 联调指南](WINDOWS.md)。
 
 | 范围 | 实测结果 |
 | --- | --- |
 | 容器 | 独立 Ubuntu 24.04 WSL2 发行版 ExplorerDocker，Docker Engine 29.1.3，Compose 2.40.3。构建并运行 Nginx、API、MongoDB 8、Redis 7 |
 | MongoDB | 验证 3 个业务索引。重启 MongoDB 与 API 后重新登录，核对商品、收藏、购物车及模拟订单和成交金额 |
 | Redis | 验证商品缓存内容、TTL、写入后失效。停机时从 MongoDB 读写，恢复后 API 自动重连，核对最新价格 |
-| Web 和 API | TypeScript、ESLint、生产构建通过。Vitest 5/5，Edge Playwright 5/5。npm audit 0 vulnerabilities |
-| Android | Temurin 17、Gradle 8.11.1、SDK 35。assembleDebug 成功，3/3 单测通过，lintDebug 0 错误、5 条依赖更新提示 |
+| Web 和 API | TypeScript、ESLint、生产构建通过。Vitest 15/15，Edge Playwright 11/11。npm audit 0 vulnerabilities |
+| Android | Temurin 17、Gradle 8.11.1、SDK 35。assembleDebug 成功，5/5 单测通过，lintDebug 0 错误、5 条依赖更新提示 |
 | 跨端 | 专用 API 35 x86_64 模拟器 Explorer35，启用 WHPX。Edge 与模拟器通过同一个 Compose 后端完成双向流程 |
 | CI | [Verify and package #49426983908](https://github.com/nemolaog/product-explorer/actions/runs/49426983908) 已通过。原生工作流独立触发，未核实其远程结果 |
 
+## 多标签页与恢复演练
+
+- Edge 三标签页验证并发游客加购、登录后认领、同账号同时改量和收藏、订单创建与取消同步、退出后恢复游客视图以及不同账号隔离。Node 静态渲染最初调用了不可用的 localStorage，改为在浏览器中初始化后 15 项 Vitest 全部通过。
+- MongoDB 8 与 Database Tools 100.20.1。合成数据写入结束后导出 gzip 归档，源容器停止后才启动空库。SHA-256 校验通过，24 份文档成功、0 失败。应用启动前核对全部集合文档与索引摘要，启动后登录、重放订单、购物车与收藏、商品解析及新写入均通过。演练不保留临时归档，未备份真实用户数据。
+- 双进程持续并发测试共 32 轮，100.3 秒内 416 次请求。HTTP 200 共 224 次、201 共 96 次、预期 409 共 96 次，无 429 或 5xx。每轮两组 UUID 各请求两次，随后改量与结账竞争。实测第二组竞争均由改量先成功，另一种顺序由 Edge 丢失响应场景覆盖。两端购物车版本、内容、重放和订单集合均一致。容器回环请求 P50 为 3.1 ms，P95 为 10.5 ms，P99 为 14.8 ms。每组最多 4 个并发请求，轮间间隔 3.2 秒，不能据此推算生产容量。
+
 ## 测试证据
 
-- scripts/verify-compose.sh 依次通过 write、read、degraded、restored 四阶段。测试只允许在 explorercheck 项目执行。脚本会停启服务并保留测试账号和模拟订单。MongoDB 命名卷保留。Redis 为可重建缓存，无持久化保证。
-- scripts/cross-platform.mjs 通过 Edge 注册并收藏、加购。Android 搜索 Headphones，查看属性和推荐，登录后恢复商品。单价 $89.99，增加至两件后小计 $179.98。Android 取消收藏，Web 重新登录确认数量和收藏状态。Web 删除商品，Android Refresh 后显示空购物车。见 [模拟器截图](images/android-basket.png)。
-- 最后一次跨端回归后仅调整旧 API 备份配置，重新运行 Gradle 构建、单测、Lint 和 APK 启动检查。最终 APK 位于 mobile/android/app/build/outputs/apk/debug/app-debug.apk，构建产物已忽略。该包指向 127.0.0.1:8080/api/，需 adb reverse。
+- 增量验证 `scripts/verify-checkout.mjs` 已通过。隔离容器内两个独立 NestJS 进程共享同一 MongoDB。在 8 轮重复结账中，每轮两个 UUID 各从两端提交一次，只有一组成功且返回相同订单。另 8 轮结账与改量竞争均只有一个操作成功，每轮核对双方快照和订单集合。新增步骤已接入 verify-compose.sh，单独执行了该步骤和 Bash 语法检查，未重复跑此前已通过的重启流程。
+
+- `e2e/startup.spec.ts` 模拟首页先收到 500、再发生网络中断，第三次自动请求恢复后展示 4 件商品，无需导航。HTTP 400 只请求一次，保留手动重试入口。
+
+- scripts/verify-compose.sh 依次通过 write、read、degraded、restored 四阶段。write 阶段插入无版本的历史记录，验证按版本 0 读取，版本 0 和 1 各发两次并发写，每轮均为一次成功、一次 409。MongoDB 8.3.18 上对版本 2 同时发出两组 UUID 各两次请求，结果为两个相同的 201 订单和两个 409。确认消费后版本 3 并保留收藏。再加购并为该测试账号构造版本 5 的待写订单。重启后首次购物请求前检查 pending 已清除、订单总数为两条，重放第一个请求的 ID 与创建时间不变。此处为构造中断状态，未在写入瞬间强杀进程。测试只允许在 explorercheck 项目执行。脚本会停启服务并保留测试账号和模拟订单。MongoDB 命名卷保留。Redis 为可重建缓存，无持久化保证。
+- scripts/cross-platform.mjs 验证 Web 收藏、加购，Android 登录后将耳机改为两件。Web 基于旧版本取消收藏，Android 基于旧版本增加至三件，合并后为 $269.97 且无收藏。随后 Web 旧版本删除和 Android 旧版本加量均触发冲突提示，分别保留三件、两件。Android 取消收藏后 Web 手动刷新和重登录均确认移除。Web 删除后 Android Refresh 显示空购物车。
+- Edge 另行验证写入失败后重试、保留远端加购、窗口焦点刷新。APK 位于 mobile/android/app/build/outputs/apk/debug/app-debug.apk，构建产物已忽略。该包指向 127.0.0.1:8080/api/，需 adb reverse。
 - 本机联调完成后已关闭无头模拟器，保留 AVD。重启后请按 Windows 指南确认容器与设备状态。
 - 首页已统一欢迎区与分类卡片风格，并验证窄屏布局。此前一次回归使用 Vite preview，仓库默认 E2E 配置仍使用 Vite 开发服务器。
 
 ## 仍需推进
 
-1. **跨设备写入一致性**。Android 写入前检查远端状态，Web 需重新登录恢复其他设备的状态。建议给 basket 增加版本号和原子条件写入，并测试并发冲突。
+1. 已验证单机 MongoDB 上的双 API 进程竞争及内存路径。尚未验证极限吞吐量、多主机、断电及浏览器进程崩溃恢复。商品价格和下架动作仍不在购物车版本保护内。Guest 首次恢复只覆盖同标签页，普通编辑无离线持久队列。
 2. Android 实机与低版本兼容性、无障碍、空数据及断网恢复。当前验证限 API 35 模拟器和 Debug 构建，账号通过 Web 注册。
-3. 数据库备份及冷恢复演练。公开部署前仍需 TLS、权限、密钥、可信代理限流、日志留存、告警与发布授权。当前数据与测试账号仅供隔离演示。
-4. iOS 按用户指示暂缓。保留原 SwiftUI 和 XCTest 源码，未编译。Kubernetes 继续暂缓。
+3. 评估归档加密、保留周期与异机恢复。公开部署前仍需 TLS、权限、密钥、可信代理限流、日志留存、告警与发布授权。当前数据与测试账号仅供隔离演示。
+4. iOS 按用户指示暂缓。保留原 SwiftUI 和 XCTest 源码，未编译，旧版无 version 的 PUT 会返回 400。Kubernetes 继续暂缓。
 
 已有功能与技术取舍见 [架构](ARCHITECTURE.md)、[决策](DECISIONS.md)、[学习笔记](LEARNING.md) 和 [路线图](ROADMAP.md)。
 

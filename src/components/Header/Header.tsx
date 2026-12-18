@@ -5,8 +5,11 @@ import { useFavoriteStore } from '../../store/favoriteStore';
 import useScrollDirection from '../../hooks/useScrollDirection';
 import { useSession } from '../../api';
 export default function Header() {
-  const cart = useCartStore((s) => s.totalItems),
-    saved = useFavoriteStore((s) => s.totalItems),
+  const missing = useSession((s) => s.unavailable);
+  const cart =
+      useCartStore((s) => s.totalItems) +
+      missing.cart.reduce((n, item) => n + item.quantity, 0),
+    saved = useFavoriteStore((s) => s.totalItems) + missing.favorites.length,
     session = useSession((s) => s.session);
   return (
     <header

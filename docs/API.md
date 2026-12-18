@@ -41,15 +41,26 @@ $user = @{
 $session = Invoke-RestMethod "$api/register" -Method Post -ContentType $json -Body ($user | ConvertTo-Json)
 $auth = @{ Authorization = "Bearer $($session.token)" }
 $lines = @(@{ id = 1; quantity = 2 })
-$basket = @{ cart = $lines; favorites = @(1, 3) } | ConvertTo-Json -Depth 5
-Invoke-RestMethod "$api/basket" -Method Put -Headers $auth -ContentType $json -Body $basket
-$payload = @{ cart = $lines; requestId = [guid]::NewGuid().ToString() } | ConvertTo-Json -Depth 5
+$snapshot = Invoke-RestMethod "$api/basket/snapshot" -Headers $auth
+$basket = @{ version = $snapshot.basket.version; cart = $lines; favorites = @(1, 3) } | ConvertTo-Json -Depth 5
+$saved = Invoke-RestMethod "$api/basket" -Method Put -Headers $auth -ContentType $json -Body $basket
+$payload = @{ basketVersion = $saved.version; cart = $lines; requestId = [guid]::NewGuid().ToString() } | ConvertTo-Json -Depth 5
 $order = Invoke-RestMethod "$api/orders" -Method Post -Headers $auth -ContentType $json -Body $payload
 $order | Select-Object id, status, totalCents
 Invoke-RestMethod "$api/orders/$($order.id)/cancel" -Method Put -Headers $auth
 ```
 
-种子商品 1 的单价为 8,999 美分，两件合计 `17998`。取消后状态为 `cancelled`。结账请求仅提交 ID、数量与 UUID。同一账号重试原请求可取回已创建的订单。新订单请生成新 UUID。API 不自动清空购物车，Web 在收到成功响应后单独同步。
+示例使用新账号。`GET /api/basket/snapshot` 返回 `{ basket, products }`，其中 basket 含 version、cart、favorites。已有账号应保留未编辑的条目。`PUT /api/basket` 要求完整内容和读取时的非负整数 version，缺失返回 400。成功返回新 basket，版本加一。遇到 409 时重新获取快照，比较原始、目标和最新状态，只重放仍适用的修改。直接替换版本号重发旧内容会丢失其他设备的编辑。
+
+种子商品 1 的单价为 8,999 美分，两件合计 `17998`。取消后状态为 `cancelled`。取消不回填购物车。
+
+### POST /api/orders
+
+- 必填 `requestId`（UUID）、`basketVersion`（非负整数）和 `cart`（完整非空明细）。缺版本、重复商品、额外价格字段或商品已下架返回 400。旧客户端必须更新。不得只提交当前仍能显示的商品。
+- 对新请求，版本和每个商品的数量都须与账号购物车相同。成功返回 201 和订单。服务端已消费该版本，保留收藏并将版本加一。客户端随后 GET 最新快照，不能再 PUT 空购物车。
+- 幂等范围为已认证账号和 UUID。比较版本及按商品 ID 匹配的数量，忽略行顺序。相同内容重试返回同一订单及当前状态，包括取消状态。复用 UUID 改版本或数量返回 409。另一账号不能读取原订单。历史订单缺少版本时仍能查询和取消，无法证明旧请求等价时拒绝重放。
+- 超时或 5xx 可能发生在消费之后。保留原请求体和 UUID 重试，或查订单与购物车。收到版本冲突 409 时重新读取、复核并为新意图生成新 UUID。原版本即使换 UUID 也不能重复消费。
+- snapshot 中保留原始 ID 和数量。products 中缺少相应 ID 表示不可用。移除后以当前版本 PUT，确认成功再结账。收藏中的下架商品不阻塞购买其他商品。
 
 ## 排查请求
 
@@ -58,6 +69,6 @@ Invoke-RestMethod "$api/orders/$($order.id)/cancel" -Method Put -Headers $auth
 | 400 | 对照 [Zod 契约](../src/types/index.ts) 检查字段、分类、数量和重复 ID |
 | 401 / 403 | 检查令牌是否过期、账号是否在当前环境创建，以及是否具有所需角色 |
 | 404 | 区分未知路径、商品缺失和不属于当前用户的订单 |
-| 409 | 检查重复注册或订单请求 ID 冲突 |
+| 409 | 检查重复注册、订单请求 ID 或购物数据版本冲突 |
 | 429 | 暂停后重试。注册与登录共享每分钟 15 次的限额，全局为每分钟 180 次，代理后可能共用 IP |
 | 5xx | 从响应头取 `X-Request-Id`，在 API 日志查同一 requestId，核对数据库状态 |

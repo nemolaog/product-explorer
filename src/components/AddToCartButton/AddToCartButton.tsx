@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useCartStore } from '../../store/cartStore';
 import { AddToCartButtonProps } from './AddToCartButton.types';
-import { toast } from '../../api';
+import { editBasket, toast } from '../../api';
 export default function AddToCartButton({
   product,
   className,
@@ -21,7 +21,11 @@ export default function AddToCartButton({
     timer.current = window.setTimeout(() => set(false), 1000);
   }
   return (
-    <button type="button" className={'primary ' + className} onClick={add}>
+    <button
+      type="button"
+      className={'primary ' + className}
+      onClick={() => editBasket(add)}
+    >
       {added ? 'Added!' : 'Add to Cart'}
     </button>
   );

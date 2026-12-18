@@ -58,8 +58,14 @@ export const userSchema = z.object({
 export const sessionSchema = z.object({ user: userSchema, token: z.string() });
 export const line = z.strictObject({ id, quantity: z.int().min(1).max(99) });
 export const basket = z.strictObject({
+  version: z.int().nonnegative(),
   cart: z.array(line).max(100),
   favorites: z.array(id).max(500),
+});
+export type Basket = z.infer<typeof basket>;
+export const basketSnapshot = z.object({
+  basket,
+  products: productSchema.array(),
 });
 export const orderSchema = z.object({
   id: z.string(),

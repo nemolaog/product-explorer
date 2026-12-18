@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Wait for both processes. Open the URL printed by Vite (usually [localhost:5173](http://localhost:5173)). Check [API health](http://127.0.0.1:3000/api/health) or explore [Swagger UI](http://127.0.0.1:3000/api/docs). The default API stores data in memory. Restarting it resets all server data.
+Open the URL printed by Vite (usually [localhost:5173](http://localhost:5173)). Product pages retry automatically while the API starts. Check [API health](http://127.0.0.1:3000/api/health) or explore [Swagger UI](http://127.0.0.1:3000/api/docs). The default API stores data in memory. Restarting it resets all server data.
 
 ### Persistent demo with Docker Compose
 
@@ -68,7 +68,7 @@ npm run e2e
 npm audit
 ```
 
-The [CI workflow](.github/workflows/ci.yml) also exercises service restarts in an isolated Compose project. The [cross-platform test](scripts/cross-platform.mjs) requires a running Android emulator. Account changes are picked up on login or explicit refresh. Concurrent writes can still overwrite each other.
+The [CI workflow](.github/workflows/ci.yml) also exercises service restarts in an isolated Compose project. The [cross-platform test](scripts/cross-platform.mjs) requires a running Android emulator. Web and Android use versioned basket writes. They merge independent changes and flag conflicting quantities for review. Signed-in browser tabs notify each other about basket and order changes. Refresh either client to see other devices’ edits. Web also refreshes on window focus and network recovery. See the [API examples](docs/API.md) and [isolated backup, restore and concurrency drills](docs/DEVELOPMENT.md).
 
 ## Documentation · 中文
 

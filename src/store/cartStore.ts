@@ -1,4 +1,4 @@
-import { guestItems } from './guest';
+import { guestItems, guestStorage } from './guest';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { z } from 'zod';
@@ -50,6 +50,7 @@ export const useCartStore = create<CartState>()(
     }),
     {
       name: 'product-explorer-cart',
+      storage: guestStorage<CartItem>(),
       partialize: guestItems,
       merge: (raw, current) => ({
         ...current,

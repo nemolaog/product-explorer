@@ -6,7 +6,7 @@ import { Grid, Status } from '../../components/Catalog';
 import ProductFilters from '../../components/ProductFilters/ProductFilters';
 import SearchBar from '../../components/SearchBar/SearchBar';
 import EmptyState from '../../components/EmptyState';
-import { request } from '../../api';
+import { productReadOptions, request } from '../../api';
 export default function ProductsPage() {
   const [params, set] = useSearchParams();
   const [query, updateQuery] = useState(params.toString());
@@ -15,6 +15,7 @@ export default function ProductsPage() {
     return () => clearTimeout(timer);
   }, [params]);
   const { data, error, refetch } = useQuery({
+    ...productReadOptions,
     queryKey: ['products', query],
     queryFn: () => request('products?' + query, catalogSchema),
   });
