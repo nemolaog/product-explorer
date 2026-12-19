@@ -63,7 +63,14 @@ export const basket = z.strictObject({
   favorites: z.array(id).max(500),
 });
 export type Basket = z.infer<typeof basket>;
+export const receiptLimit = 32;
+export const mergeOperation = z.strictObject({
+  id: z.uuid(),
+  origin: basket.shape.version,
+});
+export const basketWrite = basket.extend({ merge: mergeOperation.optional() });
 export const basketSnapshot = z.object({
+  receipts: z.array(z.uuid()).max(receiptLimit).default([]),
   basket,
   products: productSchema.array(),
 });

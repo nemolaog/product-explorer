@@ -13,7 +13,7 @@
     "build:api": "tsc -p server/tsconfig.json && node server/mark.cjs",
     "typecheck": "tsc -p tsconfig.tests.json --noEmit && tsc -p server/tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit --incremental --tsBuildInfoFile .server/node.tsbuildinfo",
     "test": "npm run build:api && vitest run tests",
-    "e2e": "playwright test",
+    "e2e": "playwright test --grep-invert lifecycle.spec && playwright test lifecycle.spec.ts",
     "start": "node .server/server/main.js"
   },
   "dependencies": {

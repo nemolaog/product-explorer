@@ -14,7 +14,7 @@ Choose one mode. Run commands from the repository root. Each mode has its own ac
 
 ### Quick start with Node.js
 
-Use Node.js 24 and npm. A fresh checkout needs no environment file or database.
+Use Node.js 24 and npm. Development can run in memory. Production requires a MongoDB connection and signing secret. See the [AWS readiness guide](docs/AWS.md) for the separate EC2 template, recovery checklist and cost assumptions.
 
 ```sh
 git clone https://github.com/nemolaog/product-explorer.git
@@ -68,7 +68,7 @@ npm run e2e
 npm audit
 ```
 
-The [CI workflow](.github/workflows/ci.yml) also exercises service restarts in an isolated Compose project. The [cross-platform test](scripts/cross-platform.mjs) requires a running Android emulator. Web and Android use versioned basket writes. They merge independent changes and flag conflicting quantities for review. Signed-in browser tabs notify each other about basket and order changes. Refresh either client to see other devices’ edits. Web also refreshes on window focus and network recovery. See the [API examples](docs/API.md) and [isolated backup, restore and concurrency drills](docs/DEVELOPMENT.md).
+The [CI workflow](.github/workflows/ci.yml) includes synthetic cold recovery and service restarts in an isolated Compose project. The [cross-platform test](scripts/cross-platform.mjs) requires a running Android emulator. Web and Android use versioned basket writes. They merge independent changes and flag conflicting quantities for review. Signed-in browser tabs notify each other about basket and order changes. Refresh either client to see other devices’ edits. Web also refreshes on window focus and network recovery. See the [API examples](docs/API.md) and [isolated backup, restore and concurrency drills](docs/DEVELOPMENT.md).
 
 ## Documentation · 中文
 

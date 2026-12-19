@@ -1,5 +1,7 @@
 # 部署与平台验证
 
+[EC2 生产模板与成本估算](AWS.md) 独立于以下本地开发配置。未授权或执行云端部署。
+
 ## 通用 Docker Compose
 
 前提为已启动的 Docker Engine、Compose v2 和 Linux 容器支持。使用已配置的 G 盘 WSL2 环境时，直接按 [Windows 联调步骤](WINDOWS.md) 操作。两者共享宿主机端口 8080。
@@ -21,7 +23,7 @@ Invoke-RestMethod http://127.0.0.1:8080/api/health
 | 服务 | 入口 | 状态 |
 | --- | --- | --- |
 | web | 127.0.0.1:8080 | Nginx 提供静态文件、SPA 路由回退和 /api 代理 |
-| api | 内部 3000 | Node 24 执行编译后的 NestJS，启动依赖 MongoDB 和 Redis 健康检查 |
+| api | 内部 3000 | Node 24 执行编译后的 NestJS，必须等待 MongoDB 健康，Redis 可离线 |
 | mongo | 内部 27017 | explorer 数据库使用 catalog 命名卷，首次初始化写入种子 |
 | redis | 内部 6379 | 可重建的目录缓存，无持久化承诺 |
 
@@ -33,7 +35,9 @@ Invoke-RestMethod http://127.0.0.1:8080/api/health
 
 - 本机专用环境使用 [stack.ps1 verify](WINDOWS.md)。
 - 其他环境参照 [CI 的 Verify Compose services 步骤](../.github/workflows/ci.yml) 在独立环境启动全新项目。先设置项目名、随机签名密钥和测试管理员，再运行 `bash scripts/verify-compose.sh`。
-- 预期依次通过 `write`、`read`、`degraded`、`restored`。如果中途失败，检查 `docker compose ps` 与 API 日志。脚本退出时会尝试启动依赖服务。
+- 检查 MongoDB 停止时 live 仍可用、ready 和业务流量被拒绝，再验证 Redis 离线冷启动。预期依次通过 `write`、`read`、`degraded`、`restored`。如果中途失败，检查 `docker compose ps` 与 API 日志。脚本退出时会尝试启动依赖服务。
+
+另运行 `bash scripts/verify-restore.sh`。脚本在一次性合成源库中准备待补写、已插入但标记未清、已取消且保留旧标记、下单后新增购物车四个账号。对空库恢复后，先比对摘要，再核对启动补写、取消状态、重复重放和后续写入。该脚本已接入 CI，只有本地执行证据。演练不备份真实业务卷，也不提供生产可用恢复点。
 
 ## CI 和交付
 
@@ -41,13 +45,13 @@ Invoke-RestMethod http://127.0.0.1:8080/api/health
 
 [原生工作流](../.github/workflows/mobile.yml) 由手动操作或修改指定路径的 PR 触发。Web 工作流通过不能证明原生端已通过远程验证。
 
-面向公网前需要部署目标、域名、TLS、受控密钥注入、数据库账号与备份、恢复演练、可信代理及按客户端限流、日志留存和告警。当前 Nginx 后的 API 使用共享 IP 限流。不要直接将本地 Compose 暴露到公网。回滚应使用上次验证的镜像和兼容数据版本。暂不引入 Kubernetes。
+面向公网前需要部署目标、域名、TLS、受控密钥注入、数据库账号与备份、恢复演练、可信代理及按客户端限流、日志留存和告警。本地开发 Nginx 后的 API 使用共享 IP 限流。独立生产模板只信任固定代理。不要直接将本地 Compose 暴露到公网。回滚应使用上次验证的镜像和兼容数据版本。暂不引入 Kubernetes。
 
 ## Android
 
 1. 准备 JDK 17、Android SDK 35、Gradle 8.11.1。在 mobile/android 执行 gradle testDebugUnitTest assembleDebug。可用 Android Studio 打开目录。未提交 Gradle wrapper。
 2. 用 Web 注册测试账号。启动本地 API，模拟器通过 10.0.2.2:3000 访问宿主机。仅 debug Manifest 允许明文 HTTP。发布前将 BuildConfig.API_URL 改为 HTTPS。
-3. 验证分页、详情、登录、收藏、数量加减、退出。通过 Web 重新登录核对共享 basket。Android 通过 GET basket/products 取回商品并计算小计。与 Compose 联调时需另选 API 地址，见 [ADB 配置](WINDOWS.md)。
+3. 验证分页、详情、登录、收藏、数量加减、退出。通过 Web 重新登录核对共享 basket。Android 通过 GET basket/snapshot 取回商品并计算小计。与 Compose 联调时需另选 API 地址，见 [ADB 配置](WINDOWS.md)。
 
 ## iOS
 

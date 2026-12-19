@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { request, useSession, logout, signIn, toast } from '../api';
-import { userSchema, sessionSchema, orderSchema, Session } from '../types';
+import {
+  request,
+  useSession,
+  logout,
+  beginAuth,
+  invalidateAuth,
+  toast,
+} from '../api';
+import { userSchema, orderSchema, Session } from '../types';
 import { Status } from '../components/Catalog';
 function Profile({ session }: { session: Session }) {
   const syncing = useSession((s) => s.syncing);
@@ -106,16 +113,7 @@ export default function Account() {
   const session = useSession((s) => s.session);
   const [register, set] = useState(false);
   const auth = useMutation({
-    mutationFn: async (form: FormData) =>
-      signIn(
-        await request(
-          register ? 'register' : 'login',
-          sessionSchema,
-          'POST',
-          Object.fromEntries(form),
-        ),
-      ),
-    onSuccess: () => toast('Signed in'),
+    mutationFn: (operation: ReturnType<typeof beginAuth>) => operation(),
   });
   return (
     <section className="max-w-xl mx-auto px-5 py-10">
@@ -126,7 +124,7 @@ export default function Account() {
           className="panel"
           onSubmit={(e) => {
             e.preventDefault();
-            auth.mutate(new FormData(e.currentTarget));
+            auth.mutate(beginAuth(register, new FormData(e.currentTarget)));
           }}
         >
           <h1>{register ? 'Register' : 'Sign in'}</h1>
@@ -158,6 +156,7 @@ export default function Account() {
           <button
             type="button"
             onClick={() => {
+              invalidateAuth();
               auth.reset();
               set(!register);
             }}

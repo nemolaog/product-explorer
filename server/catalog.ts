@@ -52,7 +52,10 @@ export class Catalog {
     private db: Storage,
     private auth: Identity,
   ) {}
-  @Get('health') health() {
+  @Get('health/live') live() {
+    return { status: 'ok' };
+  }
+  @Get(['health', 'health/ready']) health() {
     return this.db.health();
   }
   @ApiQuery({ name: 'page', required: false, type: Number })

@@ -20,14 +20,11 @@ import { Storage } from './storage';
 import { Identity, AuthController } from './auth';
 import { Catalog } from './catalog';
 import { Commerce } from './commerce';
-const secret = process.env.JWT_SECRET;
-if (
-  (secret !== undefined && secret.length > 0 && secret.length < 32) ||
-  (!secret && process.env.NODE_ENV === 'production')
-)
-  throw new Error('Configure JWT_SECRET with 32+ random characters');
+import { runtime } from './runtime';
 @Module({
-  imports: [JwtModule.register({ secret: secret || randomBytes(32) })],
+  imports: [
+    JwtModule.register({ secret: runtime.JWT_SECRET || randomBytes(32) }),
+  ],
   controllers: [Catalog, Commerce, AuthController],
   providers: [Storage, Identity],
 })
@@ -47,19 +44,17 @@ class Errors implements ExceptionFilter {
         requestId: res.locals.id,
         kind: error instanceof Error ? error.name : 'unknown',
       });
-    res
-      .status(status)
-      .json({
-        status,
-        message:
-          error instanceof ZodError
-            ? 'Invalid input: ' +
-              error.issues.map((i) => i.path.join('.')).join(', ')
-            : error instanceof HttpException
-              ? error.message
-              : 'Internal error',
-        requestId: res.locals.id,
-      });
+    res.status(status).json({
+      status,
+      message:
+        error instanceof ZodError
+          ? 'Invalid input: ' +
+            error.issues.map((i) => i.path.join('.')).join(', ')
+          : error instanceof HttpException
+            ? error.message
+            : 'Internal error',
+      requestId: res.locals.id,
+    });
   }
 }
 export async function bootstrap() {
@@ -83,11 +78,46 @@ export async function bootstrap() {
     );
     next();
   });
-  app.use(rateLimit({ windowMs: 60000, limit: 180 }));
+  if (runtime.TRUSTED_PROXY)
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .set('trust proxy', runtime.TRUSTED_PROXY);
+  const probes = new Set([
+    '/api/health',
+    '/api/health/live',
+    '/api/health/ready',
+  ]);
+  app.use(
+    rateLimit({
+      windowMs: 60000,
+      limit: 180,
+      skip: (req) => probes.has(req.path),
+    }),
+  );
   app.use(
     ['/api/register', '/api/login'],
     rateLimit({ windowMs: 60000, limit: 15 }),
   );
+  const storage = app.get(Storage);
+  if (runtime.NODE_ENV === 'production') {
+    app.use(async (req: Request, res: Response, next: NextFunction) => {
+      if (probes.has(req.path)) return next();
+      try {
+        await storage.assertReady();
+      } catch {
+        res
+          .status(503)
+          .json({
+            status: 503,
+            message: 'Storage unavailable',
+            requestId: res.locals.id,
+          });
+        return;
+      }
+      next();
+    });
+  }
   app.useGlobalFilters(new Errors());
   const document = SwaggerModule.createDocument(
     app,
@@ -99,10 +129,13 @@ export async function bootstrap() {
   );
   SwaggerModule.setup('api/docs', app, document);
   app.enableShutdownHooks();
-  await app.listen(
-    Number(process.env.PORT ?? 3000),
-    process.env.HOST ?? '127.0.0.1',
-  );
+  await app.listen(runtime.PORT, runtime.HOST);
   return app;
 }
-if (require.main === module) void bootstrap();
+if (require.main === module)
+  void bootstrap().catch(() => {
+    Logger.error(
+      'API startup failed. Check configuration and storage availability.',
+    );
+    process.exit(1);
+  });

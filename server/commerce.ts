@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { openapi } from './openapi';
 import { Storage, orderKey, purchase } from './storage';
 import { Identity } from './auth';
-import { basket, basketSnapshot, orderSchema } from '../src/types';
+import { basket, basketWrite, basketSnapshot, orderSchema } from '../src/types';
 import { sameItems } from '../src/utils/basket';
 const checkoutSchema = z.strictObject({
   cart: basket.shape.cart.min(1),
@@ -56,13 +56,14 @@ export class Commerce {
   @ApiOkResponse({ schema: openapi(basketSnapshot) })
   @Get('basket/snapshot')
   async snapshot(@Headers('authorization') h: string) {
-    const current = await this.get(h);
+    const { email } = await this.auth.require(h);
+    const { basket: current, receipts } = await this.db.baskets.snapshot(email);
     const { cart, favorites } = current;
     const ids = new Set([...cart.map((item) => item.id), ...favorites]);
     const products = ids.size
       ? (await this.db.products.list()).filter((p) => ids.has(p.id))
       : [];
-    return { basket: current, products };
+    return { basket: current, products, receipts };
   }
   @Get('basket/products') async resolve(@Headers('authorization') h: string) {
     return (await this.snapshot(h)).products;
@@ -78,17 +79,17 @@ export class Commerce {
       'Stale basket version. Fetch a fresh snapshot before retrying.',
   })
   @ApiOkResponse({ schema: openapi(basket) })
-  @ApiBody({ schema: openapi(basket) })
+  @ApiBody({ schema: openapi(basketWrite) })
   @Put('basket')
   async sync(@Headers('authorization') h: string, @Body() body: unknown) {
     const { email } = await this.auth.require(h);
-    const data = basket.parse(body);
+    const { merge, ...data } = basketWrite.parse(body);
     if (
       new Set(data.cart.map((i) => i.id)).size !== data.cart.length ||
       new Set(data.favorites).size !== data.favorites.length
     )
       throw new BadRequestException('Duplicate products');
-    return this.db.baskets.save(email, data);
+    return this.db.baskets.save(email, data, undefined, merge);
   }
   @Get('orders') async orders(@Headers('authorization') h: string) {
     const { email } = await this.auth.require(h);

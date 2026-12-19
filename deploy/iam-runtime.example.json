@@ -1,0 +1,35 @@
+{
+  "Version":"2012-10-17",
+  "Statement":[
+    {
+      "Sid":"ReadOnlyDeploymentSecrets",
+      "Effect":"Allow",
+      "Action":["secretsmanager:GetSecretValue"],
+      "Resource":[
+        "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:APP_JWT_EXACT_SUFFIX",
+        "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:APP_MONGO_URI_EXACT_SUFFIX"
+      ]
+    },
+    {
+      "Sid":"WriteExistingLogGroup",
+      "Effect":"Allow",
+      "Action":["logs:CreateLogStream","logs:PutLogEvents"],
+      "Resource":"arn:aws:logs:REGION:ACCOUNT_ID:log-group:/product-explorer/api:log-stream:*"
+    },
+    {
+      "Sid":"RegistryLogin",
+      "Effect":"Allow",
+      "Action":"ecr:GetAuthorizationToken",
+      "Resource":"*"
+    },
+    {
+      "Sid":"PullOnly",
+      "Effect":"Allow",
+      "Action":["ecr:BatchCheckLayerAvailability","ecr:GetDownloadUrlForLayer","ecr:BatchGetImage"],
+      "Resource":[
+        "arn:aws:ecr:REGION:ACCOUNT_ID:repository/product-explorer-api",
+        "arn:aws:ecr:REGION:ACCOUNT_ID:repository/product-explorer-web"
+      ]
+    }
+  ]
+}

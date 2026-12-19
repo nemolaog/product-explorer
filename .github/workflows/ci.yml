@@ -30,6 +30,7 @@ jobs:
           curl -fsS http://localhost:8080/api/products | grep '"total":20'
           curl -fsS http://localhost:8080/api/health | grep '"cache":"redis"'
           bash scripts/verify-compose.sh
+          bash scripts/verify-restore.sh
           docker compose down
       - uses: actions/upload-artifact@v4
         with:

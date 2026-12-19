@@ -1,0 +1,11 @@
+# Optional EC2-only overlay. Requires a pre-created log group and host instance profile.
+services:
+  api:
+    logging:
+      driver: awslogs
+      options: !override
+        awslogs-region: ${PE_LOG_REGION:?set region}
+        awslogs-group: /product-explorer/api
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m

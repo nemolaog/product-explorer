@@ -73,6 +73,7 @@ if (STEP === 'write') {
     version: 0,
   });
   await mongo.close();
+  const merge = { id: randomUUID(), origin: 0 };
   const put = (version) =>
     fetch('http://127.0.0.1:3000/api/basket', {
       method: 'PUT',
@@ -80,7 +81,11 @@ if (STEP === 'write') {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + token,
       },
-      body: JSON.stringify({ ...basket, version }),
+      body: JSON.stringify({
+        ...basket,
+        version,
+        ...(version === 0 ? { merge } : {}),
+      }),
     });
   for (const version of [0, 1]) {
     const responses = await Promise.all([put(version), put(version)]);
@@ -90,7 +95,10 @@ if (STEP === 'write') {
     ...basket,
     version: 2,
   });
-  console.log('PASS legacy migration and concurrent updates');
+  assert.deepEqual((await api('basket/snapshot', undefined, token)).receipts, [
+    merge.id,
+  ]);
+  console.log('PASS legacy migration, merge receipt and concurrent updates');
   const requestId = randomUUID();
   const checkout = (id, cart = basket.cart) =>
     fetch('http://127.0.0.1:3000/api/orders', {
@@ -167,6 +175,7 @@ if (STEP === 'write') {
         .collection('baskets')
         .findOne({ _id: credentials.email });
       assert.equal(row.pending, undefined);
+      assert.equal(row.receipts.length, 1);
       assert.equal(
         await probe
           .db()
@@ -179,11 +188,15 @@ if (STEP === 'write') {
         'value.owner': credentials.email,
         'value.basketVersion': 2,
       });
-      const replay = await api('orders', {
-        requestId: original.value.id,
-        basketVersion: 2,
-        cart: basket.cart,
-      }, token);
+      const replay = await api(
+        'orders',
+        {
+          requestId: original.value.id,
+          basketVersion: 2,
+          cart: basket.cart,
+        },
+        token,
+      );
       assert.equal(replay.id, original.value.id);
       assert.equal(replay.created, original.value.created);
       console.log('PASS idempotent retry after restart');

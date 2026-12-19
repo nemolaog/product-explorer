@@ -38,59 +38,119 @@ if (PHASE === 'digest') {
     await client.close();
   }
 } else {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const baskets = client.db().collection('baskets');
+  const orders = client.db().collection('orders');
+  if (PHASE === 'restored') {
+    assert.equal(
+      await baskets.countDocuments({ pending: { $exists: true } }),
+      3,
+    );
+    assert.equal(await orders.countDocuments(), 3);
+  }
   const app = await main.bootstrap();
   try {
     const base = (await app.getUrl()) + '/api/';
-    const credentials = {
-      email: RUN_ID + '@example.test',
-      password: createHash('sha256').update(RUN_ID).digest('hex'),
-    };
-    let token;
-    async function api(path, body, method = body ? 'POST' : 'GET') {
-      const result = await fetch(base + path, {
-        method,
-        headers: {
-          'content-type': 'application/json',
-          ...(token ? { Authorization: 'Bearer ' + token } : {}),
-        },
-        body: JSON.stringify(body),
-      });
-      assert.ok(result.ok, path + ' ' + result.status);
-      return result.json();
+    if (PHASE === 'restored') {
+      assert.equal(
+        await baskets.countDocuments({ pending: { $exists: true } }),
+        0,
+      );
+      assert.equal(await orders.countDocuments(), 4);
     }
-    const cart = [{ id: 1, quantity: 2 }];
-    const final = {
-      cart: [{ id: 2, quantity: 3 }],
-      favorites: [1, 3],
-      version: 3,
-    };
-    if (PHASE === 'source') {
-      token = (await api('register', { ...credentials, name: 'Restore check' }))
-        .token;
-      await api('basket', { version: 0, cart, favorites: [1, 3] }, 'PUT');
-      await api('orders', { cart, requestId: randomUUID(), basketVersion: 1 });
-      await api('basket', { ...final, version: 2 }, 'PUT');
-    } else {
-      token = (await api('login', credentials)).token;
-      const orders = await api('orders');
-      assert.equal(orders.length, 1);
-      assert.equal(orders[0].totalCents, 17998);
-      assert.deepEqual(
-        await api('orders', {
+    for (const scenario of ['missing', 'inserted', 'cancelled', 'new-cart']) {
+      const credentials = {
+        email: scenario + '-' + RUN_ID + '@example.test',
+        password: createHash('sha256').update(RUN_ID).digest('hex'),
+      };
+      let token;
+      async function api(path, body, method = body ? 'POST' : 'GET') {
+        const result = await fetch(base + path, {
+          method,
+          headers: {
+            'content-type': 'application/json',
+            ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          },
+          body: JSON.stringify(body),
+        });
+        assert.ok(result.ok, path + ' ' + result.status);
+        return result.json();
+      }
+      const cart = [{ id: 1, quantity: 2 }];
+      const final = {
+        cart: scenario === 'new-cart' ? [{ id: 2, quantity: 3 }] : [],
+        favorites: [1, 3],
+        version: scenario === 'new-cart' ? 3 : 2,
+      };
+      const owner = credentials.email;
+      if (PHASE === 'source') {
+        token = (
+          await api('register', { ...credentials, name: 'Restore check' })
+        ).token;
+        const merge = { id: randomUUID(), origin: 0 };
+        await api(
+          'basket',
+          { version: 0, cart, favorites: [1, 3], merge },
+          'PUT',
+        );
+        const placed = await api('orders', {
           cart,
+          requestId: randomUUID(),
           basketVersion: 1,
-          requestId: orders[0].id,
-        }),
-        orders[0],
-      );
-      assert.deepEqual(await api('basket'), final);
-      assert.equal((await api('basket/snapshot')).products.length, 3);
-      assert.equal((await api('basket', final, 'PUT')).version, 4);
-      console.log(
-        'PASS cold restore: login, replay, basket, favorites, products and new write',
-      );
+        });
+        if (scenario === 'new-cart') {
+          await api('basket', { ...final, version: 2 }, 'PUT');
+        } else {
+          const row = await orders.findOne({ 'value.owner': owner });
+          assert.equal(row.value.id, placed.id);
+          if (scenario === 'cancelled')
+            await api('orders/' + placed.id + '/cancel', {}, 'PUT');
+          // Simulate the two interruptions only inside this disposable synthetic database.
+          if (scenario === 'missing')
+            assert.equal(
+              (await orders.deleteOne({ _id: row._id, 'value.owner': owner }))
+                .deletedCount,
+              1,
+            );
+          const result = await baskets.updateOne(
+            { _id: owner, 'value.version': 2 },
+            { $set: { pending: row.value } },
+          );
+          assert.equal(result.modifiedCount, 1);
+        }
+      } else {
+        token = (await api('login', credentials)).token;
+        const list = await api('orders');
+        assert.equal(list.length, 1);
+        assert.equal(
+          list[0].status,
+          scenario === 'cancelled' ? 'cancelled' : 'placed',
+        );
+        assert.equal(list[0].totalCents, 17998);
+        for (let retry = 0; retry < 2; retry++)
+          assert.deepEqual(
+            await api('orders', {
+              cart,
+              basketVersion: 1,
+              requestId: list[0].id,
+            }),
+            list[0],
+          );
+        assert.deepEqual(await api('orders'), list);
+        assert.deepEqual(await api('basket'), final);
+        const snapshot = await api('basket/snapshot');
+        assert.equal(snapshot.receipts.length, 1);
+        assert.equal(snapshot.products.length, scenario === 'new-cart' ? 3 : 2);
+        assert.equal(
+          (await api('basket', final, 'PUT')).version,
+          final.version + 1,
+        );
+        console.log('PASS cold restore', scenario);
+      }
     }
   } finally {
+    await client.close();
     await app.close();
   }
 }

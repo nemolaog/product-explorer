@@ -2,7 +2,16 @@ import { guestMerge, setSignedIn } from './store/guest';
 import { QueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { z } from 'zod';
-import { basket, basketSnapshot, Basket, Session, Product } from './types';
+import {
+  basket,
+  basketSnapshot,
+  Basket,
+  Session,
+  Product,
+  receiptLimit,
+  sessionSchema,
+  mergeOperation,
+} from './types';
 import { reconcile, sameItems } from './utils/basket';
 import { totals, useCartStore } from './store/cartStore';
 import { useFavoriteStore } from './store/favoriteStore';
@@ -14,6 +23,7 @@ export const useSession = create<{
   message: string;
   syncing?: boolean;
   syncError?: string;
+  mergeExpired?: boolean;
   unavailable: Pick<Basket, 'cart' | 'favorites'>;
   recent: Product[];
 }>(() => ({
@@ -51,6 +61,7 @@ export async function request<T>(
   method = 'GET',
   body?: unknown,
   token = useSession.getState().session?.token,
+  current = () => true,
 ) {
   const response = await fetch('/api/' + path, {
     method,
@@ -63,7 +74,9 @@ export async function request<T>(
     },
     body: JSON.stringify(body),
   });
+  if (!current()) throw new Error('Superseded request');
   const data: unknown = await response.json().catch(() => null);
+  if (!current()) throw new Error('Superseded request');
   if (!response.ok) {
     if (
       response.status === 401 &&
@@ -91,7 +104,11 @@ export const cartLines = () =>
 type Snapshot = z.infer<typeof basketSnapshot>;
 type Channel = {
   notices?: BroadcastChannel;
-  finishMerge?: () => void;
+  merge?: {
+    operation: z.infer<typeof mergeOperation>;
+    done: () => void;
+    sent: Basket;
+  };
   checkout?: { version: number; key: string };
   token: string;
   base: Basket;
@@ -121,8 +138,8 @@ const local = (version: number): Basket => ({
   cart: cartLines(),
   favorites: useFavoriteStore.getState().items.map((p) => p.id),
 });
-const read = (token: string) =>
-  request('basket/snapshot', basketSnapshot, 'GET', undefined, token);
+const read = (token: string, current?: () => boolean) =>
+  request('basket/snapshot', basketSnapshot, 'GET', undefined, token, current);
 
 function desired(ch: Channel): Basket {
   const data = local(ch.base.version);
@@ -167,6 +184,18 @@ function display(channel: Channel, value: Basket, products: Product[]) {
 
 function adopt(channel: Channel, snapshot: Snapshot) {
   const remote = snapshot.basket;
+  const pending = channel.merge;
+  if (pending) {
+    const acknowledged = snapshot.receipts.includes(pending.operation.id);
+    const age = remote.version - pending.operation.origin;
+    if (acknowledged || age < 0 || age >= receiptLimit) {
+      // Only replay edits made after the original merge was sent.
+      channel.base = pending.sent;
+      pending.done();
+      channel.merge = undefined;
+      if (!acknowledged) useSession.setState({ mergeExpired: true });
+    }
+  }
   // Include edits made while the request was in flight.
   const { merged, conflicts } = reconcile(
     channel.base,
@@ -188,7 +217,7 @@ async function drain(channel: Channel) {
     while (active === channel && (channel.dirty || channel.refresh)) {
       if (channel.refresh) {
         channel.refresh = false;
-        const snapshot = await read(channel.token);
+        const snapshot = await read(channel.token, () => active === channel);
         if (active !== channel) return;
         adopt(channel, snapshot);
         continue;
@@ -197,16 +226,18 @@ async function drain(channel: Channel) {
       channel.dirty = false;
       if (sameItems(channel.base, data)) continue;
       try {
+        if (channel.merge) channel.merge.sent = data;
         channel.base = await request(
           'basket',
           basket,
           'PUT',
-          data,
+          channel.merge ? { ...data, merge: channel.merge.operation } : data,
           channel.token,
+          () => active === channel,
         );
-        if (channel.finishMerge) {
-          channel.finishMerge();
-          channel.finishMerge = undefined;
+        if (channel.merge) {
+          channel.merge.done();
+          channel.merge = undefined;
           channel.refresh = true;
         }
         retries = 0;
@@ -219,9 +250,9 @@ async function drain(channel: Channel) {
         channel.refresh = true;
       }
     }
-    if (active === channel && channel.finishMerge) {
-      channel.finishMerge();
-      channel.finishMerge = undefined;
+    if (active === channel && channel.merge) {
+      channel.merge.done();
+      channel.merge = undefined;
     }
   } catch {
     if (active === channel) {
@@ -276,8 +307,9 @@ export function refreshGuest() {
   void useFavoriteStore.persist.rehydrate();
 }
 
-async function withGuestLock(action: () => void) {
+async function withGuestLock(action: () => void, current = () => true) {
   const run = () => {
+    if (!current()) return;
     refreshGuest();
     action();
   };
@@ -299,17 +331,46 @@ export function refreshBasket() {
 useCartStore.subscribe(() => schedule(false));
 useFavoriteStore.subscribe(() => schedule(false));
 
-export async function signIn(session: Session) {
-  await queue;
-  const snapshot = await read(session.token);
-  await withGuestLock(() => {
-    if (active) throw Error('Already signed in');
-    startSession(session, snapshot);
-  });
+let generation = 0;
+export function invalidateAuth() {
+  return ++generation;
+}
+export function beginAuth(register: boolean, form: FormData) {
+  const id = invalidateAuth();
+  const current = () => id === generation;
+  return async () => {
+    if (!current()) return;
+    try {
+      const session = await request(
+        register ? 'register' : 'login',
+        sessionSchema,
+        'POST',
+        Object.fromEntries(form),
+        '',
+        current,
+      );
+      if (!current()) return;
+      await queue;
+      if (!current()) return;
+      const snapshot = await read(session.token, current);
+      if (!current()) return;
+      await withGuestLock(() => {
+        if (!current() || active) return;
+        startSession(session, snapshot);
+      }, current);
+      if (current() && active?.token === session.token) toast('Signed in');
+    } catch (error) {
+      if (current()) throw error;
+    }
+  };
 }
 function startSession(session: Session, snapshot: Snapshot) {
   const base = snapshot.basket;
-  const recovery = guestMerge(session.user.email, local(0));
+  const recovery = guestMerge(
+    session.user.email,
+    local(base.version),
+    snapshot.receipts,
+  );
   const quantities = new Map(base.cart.map((i) => [i.id, i.quantity]));
   for (const { id, quantity } of recovery.contribution.cart)
     quantities.set(id, Math.max(quantity, quantities.get(id) ?? 0));
@@ -326,7 +387,13 @@ function startSession(session: Session, snapshot: Snapshot) {
   if (merging) recovery.save();
   else recovery.done();
   const channel: Channel = {
-    finishMerge: merging ? recovery.done : undefined,
+    merge: merging
+      ? {
+          operation: recovery.contribution.merge,
+          done: recovery.done,
+          sent: merged,
+        }
+      : undefined,
     token: session.token,
     base,
     applying: false,
@@ -351,13 +418,18 @@ function startSession(session: Session, snapshot: Snapshot) {
     };
   }
   display(channel, merged, snapshot.products);
-  useSession.setState({ session, syncError: undefined });
+  useSession.setState({
+    session,
+    syncError: undefined,
+    mergeExpired: recovery.expired,
+  });
   if (merging) schedule(false);
   useCartStore.persist?.clearStorage();
   useFavoriteStore.persist?.clearStorage();
 }
 
 export function logout() {
+  invalidateAuth();
   active?.notices?.close();
   active = undefined;
   useSession.setState({

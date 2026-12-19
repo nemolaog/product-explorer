@@ -3,7 +3,7 @@ import Header from '../Header/Header';
 import { useEffect } from 'react';
 import { refreshGuest, refreshBasket, useSession } from '../../api';
 export default function Layout() {
-  const { message, session, syncError, syncing } = useSession();
+  const { message, session, syncError, syncing, mergeExpired } = useSession();
   useEffect(() => {
     const storage = (event: StorageEvent) => {
       if (
@@ -30,6 +30,12 @@ export default function Layout() {
       <Header />
       {session && (
         <div className="shell flex gap-3 items-center justify-end w-full text-sm py-2">
+          {mergeExpired && (
+            <span role="alert">
+              Guest recovery expired. Review your saved items and add missing
+              products manually.
+            </span>
+          )}
           {syncError && (
             <span className="text-red-700" role="alert">
               {syncError}

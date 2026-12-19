@@ -1,3 +1,4 @@
+import { runtime } from './runtime';
 import {
   Body,
   Controller,
@@ -64,7 +65,7 @@ export class Identity {
     return this.db.users.put(email, { name, email, hash, role }, true);
   }
   async onApplicationBootstrap() {
-    const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = process.env;
+    const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = runtime;
     if (email && password && !(await this.db.users.get(email.toLowerCase())))
       await this.create({ email, password, name: 'Catalog admin' }, 'admin');
   }

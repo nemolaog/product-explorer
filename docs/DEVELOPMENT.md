@@ -30,7 +30,7 @@ Invoke-RestMethod http://127.0.0.1:3000/api/health
 
 ## 环境变量
 
-默认内存模式无需配置。需要时以 [环境模板](../.env.example) 为参考，在根目录创建已忽略的 `.env`。只用测试账号。不要把任何密钥放入前端的 `VITE_*` 变量。
+development / test 不设 MONGO_URL 可使用内存。production 必须配置 JWT_SECRET 和带数据库名的 MONGO_URL。两者分别可用同名加 _FILE 的文件入口替代，不能同时提供两个来源。需要时以 [环境模板](../.env.example) 为参考，在根目录创建已忽略的 `.env`。只用测试账号。不要把任何密钥放入前端的 `VITE_*` 变量。
 
 | 变量 | 读取位置和行为 |
 | --- | --- |
@@ -39,6 +39,7 @@ Invoke-RestMethod http://127.0.0.1:3000/api/health
 | `MONGO_URL` | 直接运行 API 时指定包含库名的连接地址。配置后连接失败会阻止启动 |
 | `REDIS_URL` | 可选缓存。Compose 已配置内部数据库与缓存地址，无需在宿主机另开端口 |
 | `HOST`、`PORT` | NestJS 默认监听 127.0.0.1:3000 |
+| `TRUSTED_PROXY` | 默认不信任代理。显式配置只能是单个代理 IP。EC2 模板必须设置，且 MongoDB URI 必须包含账号及密码 |
 | `API_PORT` | Vite 配置从进程环境读取。更换 API 端口时在启动终端同时设置 `$env:PORT='3100'` 和 `$env:API_PORT='3100'` |
 
 用管理员邮箱在 `/account` 登录后进入 `/admin`。使用新邮箱注册只能得到 customer 角色。JWT 有效期一小时，网页刷新后需要重新登录。登录时同一商品的游客数量与账号数量取较大值，收藏合并去重。
@@ -69,6 +70,13 @@ npm.cmd audit
 | 测试与本地商品不一致 | 检查测试使用的独立种子和用户数据，避免在演示库上重放故障注入 |
 
 [首页 E2E](../e2e/showcase.spec.ts) 检查 320、375、768、1024px 横向溢出。需要更新 README 截图时，在当前 PowerShell 设置 `$env:CAPTURE_DEMO='1'` 后执行 E2E，完成后清除该变量。检查截图内容再提交。
+
+## 第三轮回归
+
+- `npm run e2e` 顺序启动常规组和 lifecycle.spec.ts 组，各用独立的临时内存 API，使认证请求不共用限流计数。不要同时启动两组或单次用 Playwright 裸跑所有文件。只跑认证组可使用 `npx playwright test lifecycle.spec.ts`。先构建 API。
+- `tests/runtime.test.mjs` 使用合成变量启动生产子进程，缺失连接配置必须在监听前退出。交易回归通过 Identity 创建测试夹具，登录、注册和鉴权行为另有 HTTP 测试。
+- 在独立 Linux Docker 主机的仓库根运行 `bash scripts/verify-production.sh`。依赖 Bash、OpenSSL、curl、Docker Compose 和空闲的 127.0.0.1:18443。脚本生成临时密钥、证书及专属命名卷，退出时只清理本轮随机项目和临时文件。CloudWatch overlay 仅做 config 校验。不得在真实业务 Compose 项目中执行。
+- 旧版 Guest 缓存缺少 UUID 时不会自动重放。回执超出 32 个版本时，在账户订单、购物车、收藏中复核并手动添加需要的商品。
 
 ## 购物车与收藏回归
 

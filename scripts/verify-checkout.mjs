@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import main from './.server/server/main.js';
 
 // Run via stdin in the isolated API container. Never bind the second API externally.
 assert.equal(process.env.CHECK_PROJECT, 'explorercheck');
 assert.equal(process.env.MONGO_URL, 'mongodb://mongo:27017/explorer');
 process.env.HOST = '127.0.0.1';
 process.env.PORT = '0';
+const { default: main } = await import('./.server/server/main.js');
 const peer = await main.bootstrap();
 try {
   const origins = ['http://127.0.0.1:3000', await peer.getUrl()];
@@ -142,6 +142,73 @@ try {
       p99ms: percentile(0.99),
     }),
   );
+  if (!sustained) {
+    // Pause the peer after it has read the price. Retire the product on the other process.
+    const { Storage } = await import('./.server/server/storage.js');
+    const products = peer.get(Storage).products;
+    const admin = await fetch(origins[0] + '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: process.env.ADMIN_EMAIL,
+        password: process.env.ADMIN_PASSWORD,
+      }),
+    });
+    assert.equal(admin.status, 201);
+    const headers = {
+      Authorization: 'Bearer ' + (await admin.json()).token,
+      'Content-Type': 'application/json',
+    };
+    const created = await fetch(origins[0] + '/api/products', {
+      headers,
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Retirement probe',
+        price: 10,
+        category: 'Home',
+        kind: 'Notebook',
+        description: 'Transient test item',
+        image: 'https://picsum.photos/id/20/300/300',
+        attributes: [],
+        related: [],
+      }),
+    });
+    assert.equal(created.status, 201);
+    const { id } = await created.json();
+    const cart = [{ id, quantity: 1 }];
+    const saved = await success(0, 'basket', 'PUT', { ...current, cart });
+    const get = products.get.bind(products);
+    let removed = false;
+    products.get = async (key) => {
+      const value = await get(key);
+      if (key === String(id) && value && !removed) {
+        const response = await fetch(origins[0] + '/api/products/' + id, {
+          headers,
+          method: 'DELETE',
+        });
+        assert.equal(response.status, 200);
+        removed = true;
+      }
+      return value;
+    };
+    try {
+      const attempt = await send(1, 'orders', 'POST', {
+        cart,
+        basketVersion: saved.version,
+        requestId: randomUUID(),
+      });
+      assert.equal(removed, true);
+      assert.equal(attempt.status, 409);
+      assert.deepEqual(await success(0, 'basket'), {
+        ...saved,
+        version: saved.version + 1,
+      });
+      assert.equal((await success(0, 'orders')).length, committed.size);
+      console.log('PASS cross-process retirement after price read');
+    } finally {
+      products.get = get;
+    }
+  }
 } finally {
   await peer.close();
 }

@@ -1,17 +1,22 @@
+import { runtime } from './runtime';
 import {
   Injectable,
   OnModuleInit,
   OnModuleDestroy,
   Logger,
   ConflictException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { MongoClient, MongoServerError } from 'mongodb';
 import { createClient } from 'redis';
 import { z } from 'zod';
 import {
   productSchema,
+  Product,
   basket,
   Basket,
+  mergeOperation,
+  receiptLimit,
   userSchema,
   orderSchema,
   reviewSchema,
@@ -29,20 +34,20 @@ export const review = reviewSchema.extend({
   owner: z.string(),
   productId: z.number(),
 });
-type Row = { _id: string; value: unknown };
+type Row = { _id: string; value: unknown; retiring?: boolean };
 class Table<T> {
-  private rows = new Map<string, T>();
+  protected rows = new Map<string, T>();
   constructor(
     private schema: z.ZodType<T>,
     private name: string,
     private client?: MongoClient,
   ) {}
-  private get db() {
+  protected get db() {
     return this.client?.db().collection<Row>(this.name);
   }
   async get(key: string) {
     const value = this.db
-      ? (await this.db.findOne({ _id: key }))?.value
+      ? (await this.db.findOne({ _id: key, retiring: { $ne: true } }))?.value
       : this.rows.get(key);
     return value === undefined ? undefined : this.schema.parse(value);
   }
@@ -51,9 +56,9 @@ class Table<T> {
       Object.entries(filter).map(([k, v]) => ['value.' + k, v]),
     );
     if (this.db)
-      return (await this.db.find(query).toArray()).map((row) =>
-        this.schema.parse(row.value),
-      );
+      return (
+        await this.db.find({ ...query, retiring: { $ne: true } }).toArray()
+      ).map((row) => this.schema.parse(row.value));
     return [...this.rows.values()].filter((row) =>
       Object.entries(filter).every(
         ([k, v]) => Reflect.get(Object(row), k) === v,
@@ -65,7 +70,14 @@ class Table<T> {
     if (this.db) {
       try {
         if (create) await this.db.insertOne({ _id: key, value });
-        else
+        else if (this.name === 'products') {
+          const result = await this.db.replaceOne(
+            { _id: key, retiring: { $ne: true } },
+            { value },
+          );
+          if (!result.matchedCount)
+            throw new ConflictException('Product removed');
+        } else
           await this.db.replaceOne({ _id: key }, { value }, { upsert: true });
       } catch (e) {
         if (e instanceof MongoServerError && e.code === 11000)
@@ -73,6 +85,8 @@ class Table<T> {
         throw e;
       }
     } else {
+      if (!create && this.name === 'products' && !this.rows.has(key))
+        throw new ConflictException('Product removed');
       if (create && this.rows.has(key))
         throw new ConflictException('Already exists');
       this.rows.set(key, value);
@@ -89,6 +103,7 @@ const storedBasket = basket.extend({
 });
 class BasketTable {
   private rows = new Map<string, Basket>();
+  private receipts = new Map<string, string[]>();
   private pending = new Map<string, Purchase>();
   constructor(
     private orders: Table<Purchase>,
@@ -97,7 +112,12 @@ class BasketTable {
   private get db() {
     return this.client
       ?.db()
-      .collection<Row & { pending?: Purchase }>('baskets');
+      .collection<{
+        _id: string;
+        value: Basket;
+        pending?: Purchase;
+        receipts?: string[];
+      }>('baskets');
   }
 
   // Only remove the outbox entry after the immutable order has been inserted.
@@ -133,20 +153,54 @@ class BasketTable {
         await this.project(owner, order);
     }
   }
-  async get(key: string): Promise<Basket> {
+  async get(key: string) {
+    return (await this.snapshot(key)).basket;
+  }
+  async snapshot(key: string) {
     const row = this.db
       ? await this.db.findOne({ _id: key })
-      : { value: this.rows.get(key), pending: this.pending.get(key) };
+      : {
+          value: this.rows.get(key),
+          pending: this.pending.get(key),
+          receipts: this.receipts.get(key),
+        };
     if (row?.pending) await this.project(key, purchase.parse(row.pending));
-    return storedBasket.parse(row?.value ?? { cart: [], favorites: [] });
+    return {
+      basket: storedBasket.parse(row?.value ?? { cart: [], favorites: [] }),
+      receipts: row?.receipts ?? [],
+    };
   }
-  async save(key: string, input: Basket, pending?: Purchase): Promise<Basket> {
+  async invalidateProduct(id: number) {
+    if (this.db) {
+      await this.db.updateMany(
+        { 'value.cart.id': id },
+        { $inc: { 'value.version': 1 } },
+      );
+      return;
+    }
+    for (const [key, current] of this.rows)
+      if (current.cart.some((item) => item.id === id))
+        this.rows.set(key, { ...current, version: current.version + 1 });
+  }
+  async save(
+    key: string,
+    input: Basket,
+    pending?: Purchase,
+    merge?: z.infer<typeof mergeOperation>,
+  ): Promise<Basket> {
     const { version } = input;
     const value = basket.parse({ ...input, version: version + 1 });
     const conflict = new ConflictException(
       'Basket changed. Refresh and retry.',
     );
+    if (
+      merge &&
+      (version < merge.origin || version - merge.origin >= receiptLimit)
+    )
+      throw new ConflictException('Guest merge expired');
     if (!this.db) {
+      const receipts = this.receipts.get(key) ?? [];
+      if (merge && receipts.includes(merge.id)) throw conflict;
       // No await between comparison and replacement.
       if (
         this.pending.has(key) ||
@@ -154,6 +208,8 @@ class BasketTable {
       )
         throw conflict;
       this.rows.set(key, value);
+      if (merge)
+        this.receipts.set(key, [...receipts, merge.id].slice(-receiptLimit));
       if (pending) {
         this.pending.set(key, pending);
         await this.project(key, pending);
@@ -172,9 +228,22 @@ class BasketTable {
           }
         : { _id: key, 'value.version': version };
     try {
-      const result = await this.db.replaceOne(
-        { ...filter, pending: { $exists: false } },
-        pending ? { value, pending } : { value },
+      const result = await this.db.updateOne(
+        {
+          ...filter,
+          pending: { $exists: false },
+          ...(merge ? { receipts: { $ne: merge.id } } : {}),
+        },
+        {
+          $set: pending ? { value, pending } : { value },
+          ...(merge
+            ? {
+                $push: {
+                  receipts: { $each: [merge.id], $slice: -receiptLimit },
+                },
+              }
+            : {}),
+        },
         { upsert: version === 0 },
       );
       if (!result.matchedCount && !result.upsertedCount) throw conflict;
@@ -187,14 +256,35 @@ class BasketTable {
     return value;
   }
 }
+class ProductTable extends Table<Product> {
+  constructor(
+    private baskets: BasketTable,
+    client?: MongoClient,
+  ) {
+    super(productSchema, 'products', client);
+  }
+  override async delete(key: string) {
+    // Stop new pricing reads, fence in-flight checkouts, then finish removal.
+    if (this.db)
+      await this.db.updateOne({ _id: key }, { $set: { retiring: true } });
+    else this.rows.delete(key);
+    await this.baskets.invalidateProduct(Number(key));
+    if (this.db) await this.db.deleteOne({ _id: key, retiring: true });
+  }
+  async recoverRetirements() {
+    if (this.db)
+      for await (const row of this.db.find({ retiring: true }))
+        await this.delete(row._id);
+  }
+}
 @Injectable()
 export class Storage implements OnModuleInit, OnModuleDestroy {
-  private mongo = process.env.MONGO_URL
-    ? new MongoClient(process.env.MONGO_URL, { serverSelectionTimeoutMS: 5000 })
+  private mongo = runtime.MONGO_URL
+    ? new MongoClient(runtime.MONGO_URL, { serverSelectionTimeoutMS: 5000 })
     : undefined;
-  private cache = process.env.REDIS_URL
+  private cache = runtime.REDIS_URL
     ? createClient({
-        url: process.env.REDIS_URL,
+        url: runtime.REDIS_URL,
         disableOfflineQueue: true,
         socket: {
           connectTimeout: 1500,
@@ -202,10 +292,10 @@ export class Storage implements OnModuleInit, OnModuleDestroy {
         },
       })
     : undefined;
-  products = new Table(productSchema, 'products', this.mongo);
   users = new Table(account, 'users', this.mongo);
   orders = new Table(purchase, 'orders', this.mongo);
   baskets = new BasketTable(this.orders, this.mongo);
+  products = new ProductTable(this.baskets, this.mongo);
   reviews = new Table(review, 'reviews', this.mongo);
   private log = new Logger(Storage.name);
   private cacheReady = false;
@@ -219,16 +309,21 @@ export class Storage implements OnModuleInit, OnModuleDestroy {
         .collection('products')
         .createIndex({ 'value.category': 1, 'value.price': 1 });
     }
+    await this.products.recoverRetirements();
     await this.baskets.recoverAll();
     if (this.cache) {
+      let degraded = false;
       this.cache.on('error', () => {
-        if (this.cacheReady) this.log.warn('Using uncached catalog');
+        if (!degraded)
+          this.log.warn('Redis unavailable, using uncached catalog');
+        degraded = true;
         this.cacheReady = false;
       });
       this.cache.on('ready', async () => {
         // Discard snapshots that may predate writes during an outage.
         try {
           await this.cache?.del('explorer:catalog:v1');
+          degraded = false;
           this.cacheReady = true;
         } catch {
           this.log.warn('Cache reset failed');
@@ -248,8 +343,20 @@ export class Storage implements OnModuleInit, OnModuleDestroy {
       await this.invalidate();
     }
   }
+  async assertReady() {
+    if (!this.mongo) {
+      if (runtime.NODE_ENV === 'production')
+        throw new ServiceUnavailableException('Storage unavailable');
+      return;
+    }
+    try {
+      await this.mongo.db().command({ ping: 1 }, { timeoutMS: 1500 });
+    } catch {
+      throw new ServiceUnavailableException('Storage unavailable');
+    }
+  }
   async health() {
-    if (this.mongo) await this.mongo.db().command({ ping: 1 });
+    await this.assertReady();
     return {
       status: 'ok',
       storage: this.mongo ? 'mongo' : 'memory',

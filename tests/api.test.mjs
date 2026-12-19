@@ -48,6 +48,8 @@ async function call(
 }
 test('catalog filters, pagination, detail and API contracts', async () => {
   expect((await call('health')).storage).toBe('memory');
+  expect(await call('health/live')).toEqual({ status: 'ok' });
+  expect((await call('health/ready')).storage).toBe('memory');
   expect((await call('docs-json')).paths['/api/products']).toBeDefined();
   expect(
     (await call('docs-json')).paths['/api/register'].post.requestBody.content[
@@ -211,11 +213,10 @@ const db = () =>
     createRequire(import.meta.url)('../.server/server/storage.js').Storage,
   );
 async function prepared() {
-  const { token, user } = await call('register', 'POST', {
-    email: randomUUID() + '@example.test',
-    password,
-    name: 'Buyer',
-  });
+  // Seed independent buyers without consuming the HTTP login suite's rate budget.
+  const {Identity}=createRequire(import.meta.url)('../.server/server/auth.js');
+  const identity=app.get(Identity);
+  const {token,user}=identity.issue(await identity.create({email:randomUUID()+'@example.test',password,name:'Buyer'},'customer'));
   const cart = [{ id: 1, quantity: 1 }];
   const saved = await call(
     'basket',
@@ -252,6 +253,20 @@ test('concurrent and sequential checkout retries agree, changed intent conflicts
   await call('orders/' + first.id + '/cancel', 'PUT', {}, other.token, 404);
   await other.post({ ...body, cart: [{ id: 2, quantity: 1 }] }, 409);
   expect(await call('orders', 'GET', undefined, other.token)).toEqual([]);
+  const b = await other.post(body);
+  expect(b.id).toBe(first.id);
+  const cancelled = await call(
+    'orders/' + first.id + '/cancel',
+    'PUT',
+    {},
+    token,
+  );
+  expect(cancelled.status).toBe('cancelled');
+  expect(b.status).toBe('placed');
+  expect(await post()).toEqual(cancelled);
+  expect(await other.post(body)).toEqual(b);
+  expect(await call('orders', 'GET', undefined, token)).toEqual([cancelled]);
+  expect(await call('orders', 'GET', undefined, other.token)).toEqual([b]);
 });
 test('only one UUID consumes a version and missing versions cannot bypass it', async () => {
   const { post, body, token } = await prepared();
@@ -370,4 +385,52 @@ test('an unavailable line prevents the full checkout until removed', async () =>
       })
     ).totalCents,
   ).toBe(8999);
+});
+test('retirement after pricing invalidates checkout before it consumes the basket', async () => {
+  const { post, body, saved, token } = await prepared();
+  const store = db();
+  const product = { ...(await store.products.get('1')), id: 77777 };
+  await store.products.put(String(product.id), product, true);
+  const current = await call(
+    'basket',
+    'PUT',
+    { ...saved, cart: [{ id: product.id, quantity: 1 }] },
+    token,
+  );
+  const original = store.products.get.bind(store.products);
+  vi.spyOn(store.products, 'get').mockImplementationOnce(async (key) => {
+    const stale = await original(key);
+    await store.products.delete(key);
+    return stale;
+  });
+  try {
+    await post(
+      { ...body, cart: current.cart, basketVersion: current.version },
+      409,
+    );
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(await call('orders', 'GET', undefined, token)).toEqual([]);
+  expect(await call('basket', 'GET', undefined, token)).toEqual({
+    ...current,
+    version: current.version + 1,
+  });
+});
+test('merge receipts survive other writes, reject duplicates and expire safely', async () => {
+  const { token, saved } = await prepared();
+  const merge = { id: randomUUID(), origin: saved.version };
+  let current = await call('basket', 'PUT', { ...saved, merge }, token);
+  await call('basket', 'PUT', { ...current, merge }, token, 409);
+  for (let i = 0; i < 32; i++)
+    current = await call(
+      'basket',
+      'PUT',
+      { ...current, merge: { id: randomUUID(), origin: current.version } },
+      token,
+    );
+  const snapshot = await call('basket/snapshot', 'GET', undefined, token);
+  expect(snapshot.receipts).toHaveLength(32);
+  expect(snapshot.receipts).not.toContain(merge.id);
+  await call('basket', 'PUT', { ...current, merge }, token, 409);
 });

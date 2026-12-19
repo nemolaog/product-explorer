@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${COMPOSE_PROJECT_NAME:-}" == explorercheck ]] || { echo 'Use explorercheck only'; exit 1; }
+# Never attach to the application's persistent MongoDB volume.
 umask 077
 work=$(mktemp -d)
 run=$(openssl rand -hex 10)
@@ -41,3 +42,4 @@ docker exec -i "$node_id" mongorestore --stopOnError --gzip --archive --nsInclud
 probe digest | grep '^digest ' | diff - "$work/digest"
 echo 'PASS identical documents and indexes before application startup'
 probe restored
+echo 'PASS synthetic archive recovery matrix'
